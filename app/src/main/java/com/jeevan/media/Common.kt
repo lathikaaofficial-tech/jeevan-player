@@ -131,7 +131,10 @@ class Store(c: Context) {
         val parts = (p.getString("meta_$id", null) ?: return null).split('\u0001')
         return if (parts.size < 2) null else parts[0] to parts[1]
     }
-    fun metaAlbum(id: Long): String? = (p.getString("meta_$id", null) ?: return null).split('\u0001').getOrNull(2)?.takeIf { it.isNotEmpty() }
+    fun metaAlbum(id: Long): String? {
+        val raw = p.getString("meta_$id", null) ?: return null
+        return raw.split('\u0001').getOrNull(2)?.takeIf { it.isNotEmpty() }
+    }
     fun setMeta(id: Long, title: String, artist: String, album: String = "") {
         p.edit().putString("meta_$id", title + "\u0001" + artist + "\u0001" + album).apply()
     }
