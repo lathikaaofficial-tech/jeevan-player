@@ -44,7 +44,7 @@ class MainActivity : SectionActivity() {
         if (!loaded) return
         val names = ArrayList<String>(listOf("Songs", "Albums", "Artists", "Folders", "Playlists"))
         if (hasTrash) names.add("Trash")
-        if (tabs != names) setTabs(names)
+        if (tabs != names) applyTabs(names)
         val name = tabs[tab]
         if (drill != null) {
             val l = when (drillType) {

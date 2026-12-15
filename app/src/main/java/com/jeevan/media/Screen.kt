@@ -216,7 +216,7 @@ abstract class SectionActivity : BaseActivity() {
             m.album.lowercase().contains(query) || m.bucket.lowercase().contains(query) || m.name.lowercase().contains(query)
 
     // ---- tabs ----
-    protected fun setTabs(names: List<String>) {
+    protected fun applyTabs(names: List<String>) {
         tabs = names
         if (tab >= names.size) tab = 0
         chipRow.removeAllViews()
@@ -236,7 +236,7 @@ abstract class SectionActivity : BaseActivity() {
         if (i == tab) return
         tab = i; drill = null
         sel.clear()
-        setTabs(tabs)
+        applyTabs(tabs)
         if (Theme.anim(this)) { body.alpha = 0f; body.animate().alpha(1f).setDuration(220).start() }
         render()
     }

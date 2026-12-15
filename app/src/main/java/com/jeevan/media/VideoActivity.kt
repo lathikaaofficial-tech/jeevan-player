@@ -13,7 +13,7 @@ class VideoActivity : SectionActivity() {
         if (!loaded) return
         val names = ArrayList<String>(listOf("All videos", "Folders"))
         if (hasTrash) names.add("Trash")
-        if (tabs != names) setTabs(names)
+        if (tabs != names) applyTabs(names)
         if (drill != null) {
             val l = all.filter { it.bucket == drill && matches(it) }
             refreshSubtitle("")
