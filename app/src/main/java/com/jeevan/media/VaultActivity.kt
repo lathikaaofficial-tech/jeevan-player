@@ -20,9 +20,21 @@ import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
-import androidx.security.crypto.EncryptedFile
-import androidx.security.crypto.MasterKey
+import android.security.keystore.KeyGenParameterSpec
+import android.security.keystore.KeyProperties
+import java.io.DataInputStream
 import java.io.File
+import java.io.FileInputStream
+import java.io.FileOutputStream
+import java.io.InputStream
+import java.io.OutputStream
+import java.security.KeyStore
+import javax.crypto.Cipher
+import javax.crypto.CipherInputStream
+import javax.crypto.CipherOutputStream
+import javax.crypto.KeyGenerator
+import javax.crypto.SecretKey
+import javax.crypto.spec.GCMParameterSpec
 import java.security.MessageDigest
 import java.security.SecureRandom
 import java.util.UUID
@@ -51,8 +63,29 @@ object Vault {
     }
 
     private fun dir(c: Context) = File(c.filesDir, "vault").apply { mkdirs() }
-    private fun master(c: Context) = MasterKey.Builder(c).setKeyScheme(MasterKey.KeyScheme.AES256_GCM).build()
-    private fun enc(c: Context, f: File) = EncryptedFile.Builder(c, f, master(c), EncryptedFile.FileEncryptionScheme.AES256_GCM_HKDF_4KB).build()
+    /** AES-256 key that lives in the Android Keystore and never leaves it. */
+    private fun key(): SecretKey {
+        val ks = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
+        (ks.getKey("jm_vault", null) as? SecretKey)?.let { return it }
+        val kg = KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_AES, "AndroidKeyStore")
+        kg.init(KeyGenParameterSpec.Builder("jm_vault", KeyProperties.PURPOSE_ENCRYPT or KeyProperties.PURPOSE_DECRYPT)
+            .setBlockModes(KeyProperties.BLOCK_MODE_GCM).setEncryptionPaddings(KeyProperties.ENCRYPTION_PADDING_NONE).setKeySize(256).build())
+        return kg.generateKey()
+    }
+
+    /** File layout: 12-byte IV, then AES-GCM ciphertext. */
+    private fun encOut(f: File): OutputStream {
+        val c = Cipher.getInstance("AES/GCM/NoPadding"); c.init(Cipher.ENCRYPT_MODE, key())
+        val fos = FileOutputStream(f); fos.write(c.iv)
+        return CipherOutputStream(fos, c)
+    }
+
+    private fun encIn(f: File): InputStream {
+        val fis = FileInputStream(f)
+        val iv = ByteArray(12); DataInputStream(fis).readFully(iv)
+        val c = Cipher.getInstance("AES/GCM/NoPadding"); c.init(Cipher.DECRYPT_MODE, key(), GCMParameterSpec(128, iv))
+        return CipherInputStream(fis, c)
+    }
     private fun file(c: Context, e: Entry) = File(dir(c), e.id + ".enc")
 
     fun list(c: Context): List<Entry> = (prefs(c).getString("idx", "") ?: "").lines().filter { it.contains("|") }
@@ -64,7 +97,7 @@ object Vault {
         val e = Entry(UUID.randomUUID().toString(), name.replace("|", "_").replace("\n", " "))
         val f = file(c, e)
         return try {
-            c.contentResolver.openInputStream(uri)?.use { input -> enc(c, f).openFileOutput().use { out -> input.copyTo(out) } } ?: return false
+            c.contentResolver.openInputStream(uri)?.use { input -> encOut(f).use { out -> input.copyTo(out) } } ?: return false
             saveList(c, list(c) + e)
             true
         } catch (x: Exception) { f.delete(); false }
@@ -74,10 +107,10 @@ object Vault {
         val f = file(c, e)
         return try {
             val o = BitmapFactory.Options().apply { inJustDecodeBounds = true }
-            enc(c, f).openFileInput().use { BitmapFactory.decodeStream(it, null, o) }
+            encIn(f).use { BitmapFactory.decodeStream(it, null, o) }
             var s = 1
             while (o.outWidth / (s * 2) >= maxSide || o.outHeight / (s * 2) >= maxSide) s *= 2
-            enc(c, f).openFileInput().use { BitmapFactory.decodeStream(it, null, BitmapFactory.Options().apply { inSampleSize = s }) }
+            encIn(f).use { BitmapFactory.decodeStream(it, null, BitmapFactory.Options().apply { inSampleSize = s }) }
         } catch (x: Throwable) { null }
     }
 
@@ -94,7 +127,7 @@ object Vault {
         }
         val u = c.contentResolver.insert(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, v) ?: return false
         return try {
-            enc(c, file(c, e)).openFileInput().use { input -> c.contentResolver.openOutputStream(u)?.use { input.copyTo(it) } ?: throw IllegalStateException() }
+            encIn(file(c, e)).use { input -> c.contentResolver.openOutputStream(u)?.use { input.copyTo(it) } ?: throw IllegalStateException() }
             c.contentResolver.update(u, ContentValues().apply { put(MediaStore.MediaColumns.IS_PENDING, 0) }, null, null)
             remove(c, e)
             true
