@@ -1,64 +1,90 @@
 package com.jeevan.media
 
 import android.content.Intent
-import android.graphics.Color
-import android.os.Bundle
-import android.view.View
-import android.view.ViewGroup
-import android.widget.*
-import coil.load
 
-class VideoActivity : BaseActivity() {
-    private var all = listOf<Media>()
-    private var shown = listOf<Media>()
-    private var folders = listOf<String>()
-    private var mode = 0
-    private lateinit var list: ListView
-    private val ld by lazy { loader(this) }
-    private var rel: () -> Unit = {}
+/** Videos: all, folders and trash, with multi-select, rename, trim, share and delete. */
+class VideoActivity : SectionActivity() {
+    override val sec = "v"
+    override val heading = "Video"
+    override val kind = K_VIDEO
+    override val emptyMsg = "No videos found on this phone"
 
-    override fun onCreate(b: Bundle?) {
-        super.onCreate(b)
-        val root = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL; setBackgroundColor(Color.parseColor("#120A24")); setPadding(dp(8), dp(36), dp(8), dp(4))
-        }
-        root.addView(TextView(this).apply { text = "Video"; textSize = 26f; setTextColor(Color.WHITE); setPadding(dp(8), 0, 0, dp(8)) })
-        root.addView(hrow(tbtn("All videos") { mode = 0; render(all) }, tbtn("Folders") { mode = 1; render(null) }))
-        list = ListView(this).apply { layoutParams = LinearLayout.LayoutParams(-1, 0, 1f) }
-        root.addView(list)
-        setContentView(root)
-        rel = Island.attach(this, "v")
-        ensurePerms()
-    }
-
-    override fun onReady() { all = queryMedia(this, true); render(all) }
-
-    private fun render(v: List<Media>?) {
-        if (v == null) {
-            folders = all.map { it.bucket }.distinct().sorted()
-            list.adapter = object : ArrayAdapter<String>(this, android.R.layout.simple_list_item_1, folders.map { n -> "📁 $n  (${all.count { it.bucket == n }})" }) {
-                override fun getView(p: Int, c: View?, g: ViewGroup): View = (super.getView(p, c, g) as TextView).apply { setTextColor(Color.WHITE) }
-            }
-            list.setOnItemClickListener { _, _, i, _ -> render(all.filter { it.bucket == folders[i] }) }
+    override fun render() {
+        if (!loaded) return
+        val names = ArrayList<String>(listOf("All videos", "Folders"))
+        if (hasTrash) names.add("Trash")
+        if (tabs != names) setTabs(names)
+        if (drill != null) {
+            val l = all.filter { it.bucket == drill && matches(it) }
+            refreshSubtitle("")
+            showMedia(l, "f$drill$query", ::videoMore)
             return
         }
-        shown = v
-        list.adapter = object : BaseAdapter() {
-            override fun getCount() = shown.size
-            override fun getItem(p: Int) = shown[p]
-            override fun getItemId(p: Int) = shown[p].id
-            override fun getView(p: Int, c: View?, g: ViewGroup): View {
-                val m = shown[p]
-                val img = ImageView(this@VideoActivity).apply { scaleType = ImageView.ScaleType.CENTER_CROP; layoutParams = LinearLayout.LayoutParams(dp(112), dp(70)) }
-                img.load(m.uri, ld)
-                val t = TextView(this@VideoActivity).apply {
-                    text = "${m.name}\n${fmtDur(m.dur)}  ·  ${m.bucket}"; setTextColor(Color.WHITE); setPadding(dp(12), 0, 0, 0)
-                }
-                return LinearLayout(this@VideoActivity).apply { gravity = android.view.Gravity.CENTER_VERTICAL; setPadding(0, dp(6), 0, dp(6)); addView(img); addView(t) }
+        when (tabs[tab]) {
+            "All videos" -> {
+                refreshSubtitle("${all.size} videos")
+                showMedia(all.filter { matches(it) }, "all$query", ::videoMore)
+            }
+            "Folders" -> {
+                val fs = all.map { it.bucket }.distinct().sorted().filter { query.isEmpty() || it.lowercase().contains(query) }
+                refreshSubtitle("${fs.size} folders")
+                val rows = fs.map { n -> Row(n, "${all.count { it.bucket == n }} videos", icon = R.drawable.ic_folder) }
+                showRows(rows, "folders$query", { i -> drill = fs[i]; render() })
+            }
+            else -> {
+                val l = trash.filter { matches(it) }
+                refreshSubtitle("${l.size} in trash")
+                showMedia(l, "trash$query", null)
             }
         }
-        list.setOnItemClickListener { _, _, i, _ -> Shared.list = shown; Shared.index = i; startActivity(Intent(this, PlayerActivity::class.java)) }
     }
 
-    override fun onDestroy() { rel(); super.onDestroy() }
+    override fun openItem(m: Media, index: Int, items: List<Media>) {
+        Shared.list = items; Shared.index = index
+        open(Intent(this, PlayerActivity::class.java))
+    }
+
+    private fun trim(m: Media) { open(Intent(this, TrimActivity::class.java).putExtra("uri", m.uri.toString()).putExtra("name", m.name)) }
+
+    /** Opens the tools screen. Items are passed in the order given (merge uses the selection order). */
+    private fun tools(mode: String, items: List<Media>) {
+        open(Intent(this, ToolsActivity::class.java).putExtra("mode", mode)
+            .putStringArrayListExtra("uris", ArrayList(items.map { it.uri.toString() }))
+            .putStringArrayListExtra("names", ArrayList(items.map { it.name })))
+    }
+
+    private fun toolsSheet(items: List<Media>) {
+        val a = ArrayList<Act>()
+        a.add(Act(R.drawable.ic_tune, "Compress / convert") { tools("compress", items) })
+        a.add(Act(R.drawable.ic_music, "Extract audio") { tools("audio", items) })
+        a.add(Act(R.drawable.ic_volume, "Remove sound") { tools("mute", items) })
+        if (items.size >= 2) a.add(Act(R.drawable.ic_queue, "Merge into one video") {
+            tools("merge", sel.ids.mapNotNull { id -> items.find { it.id == id } }.ifEmpty { items })
+        })
+        if (items.size == 1) a.add(Act(R.drawable.ic_slideshow, "Create GIF") { tools("gif", items) })
+        sheet("Video tools", if (items.size == 1) items[0].label else "${items.size} videos", a)
+    }
+
+    private fun videoMore(m: Media) {
+        sheet(m.label, m.bucket + "  ·  " + fmtSize(m.size), listOf(
+            Act(R.drawable.ic_play, "Play") { openItem(m, shown.indexOf(m).coerceAtLeast(0), shown) },
+            Act(R.drawable.ic_content_cut, "Trim video") { trim(m) },
+            Act(R.drawable.ic_tune, "Compress, audio, GIF…") { toolsSheet(listOf(m)) },
+            Act(R.drawable.ic_rename, "Rename") { renameDialog(m) },
+            Act(R.drawable.ic_share, "Share") { shareMedia(listOf(m), K_VIDEO) },
+            Act(R.drawable.ic_delete, "Delete", true) { deleteItems(listOf(m)) }
+        ))
+    }
+
+    override fun selectionActions(items: List<Media>): List<Act> {
+        val a = ArrayList<Act>()
+        if (items.size == 1) {
+            a.add(Act(R.drawable.ic_content_cut, "Trim") { trim(items[0]) })
+            a.add(Act(R.drawable.ic_rename, "Rename") { renameDialog(items[0]) })
+        }
+        a.add(Act(R.drawable.ic_tune, "Video tools") { toolsSheet(items) })
+        a.add(Act(R.drawable.ic_share, "Share") { shareMedia(items, K_VIDEO) })
+        a.add(Act(R.drawable.ic_delete, "Delete", true) { deleteItems(items) })
+        return a
+    }
 }

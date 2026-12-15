@@ -1,18 +1,16 @@
 package com.jeevan.media
 
-import android.Manifest
-import android.app.Activity
-import android.app.AlertDialog
 import android.content.ComponentName
-import android.content.ContentUris
 import android.content.Intent
-import android.content.pm.PackageManager
-import android.graphics.Color
-import android.os.*
-import android.provider.MediaStore
+import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
 import android.view.Gravity
 import android.view.View
-import android.widget.*
+import android.widget.FrameLayout
+import android.widget.ImageView
+import android.widget.LinearLayout
+import android.widget.TextView
 import androidx.core.content.ContextCompat
 import androidx.media3.common.MediaItem
 import androidx.media3.common.MediaMetadata
@@ -20,146 +18,265 @@ import androidx.media3.common.Player
 import androidx.media3.session.MediaController
 import androidx.media3.session.SessionToken
 
-class Song(val id: Long, val title: String, val artist: String, val album: String, val albumId: Long)
+/** The Music section: songs, albums, artists, playlists and trash, plus a mini player. */
+class MainActivity : SectionActivity() {
+    override val sec = "m"
+    override val heading = "Music"
+    override val kind = K_AUDIO
+    override val emptyMsg = "No songs found on this phone"
+    override val needNotif = true
 
-class MainActivity : Activity() {
-    private val songs = ArrayList<Song>()
-    private var shown = listOf<Song>()
-    private var keys = listOf<String>()
-    private var mode = 0 // 0 songs, 1 albums, 2 artists, 3 playlists
     private var ctl: MediaController? = null
     private val h = Handler(Looper.getMainLooper())
-    private lateinit var list: ListView
-    private lateinit var nowText: TextView
-    private lateinit var playBtn: Button
-    private lateinit var seek: SeekBar
-    private var started = false
-    private var sleepIdx = 0
-    private var releaseIsland: () -> Unit = {}
-    private val sleepTask = Runnable { ctl?.pause() }
-    private val store by lazy { Store(this) }
-    private val ld by lazy { loader(this) }
+    private var ticking = false
+    private var drillType = 0 // 1 album, 2 artist, 3 playlist
+    private var drillKey = ""
 
-    override fun onCreate(b: Bundle?) {
-        super.onCreate(b)
-        val root = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL; setBackgroundColor(Color.parseColor("#120A24")); setPadding(dp(12), dp(36), dp(12), dp(8))
+    private lateinit var miniCard: FrameLayout
+    private lateinit var miniArt: ImageView
+    private lateinit var miniTitle: TextView
+    private lateinit var miniSub: TextView
+    private lateinit var miniPlay: ImageView
+    private lateinit var miniProg: View
+
+    // ---------- rendering ----------
+    override fun render() {
+        if (!loaded) return
+        val names = ArrayList<String>(listOf("Songs", "Albums", "Artists", "Folders", "Playlists"))
+        if (hasTrash) names.add("Trash")
+        if (tabs != names) setTabs(names)
+        val name = tabs[tab]
+        if (drill != null) {
+            val l = when (drillType) {
+                1 -> all.filter { it.album == drillKey }
+                2 -> all.filter { it.artist == drillKey }
+                4 -> all.filter { it.folder == drillKey }
+                5 -> smart(drillKey)
+                else -> store.ids(drillKey).mapNotNull { id -> all.find { it.id == id } }
+            }.filter { matches(it) }
+            refreshSubtitle("")
+            showMedia(l, "d$drillType$drillKey$query", ::songMore)
+            return
         }
-        root.addView(TextView(this).apply { text = "Music"; textSize = 26f; setTextColor(Color.WHITE); setPadding(dp(8), 0, 0, dp(8)) })
-        root.addView(hrow(tbtn("Songs") { mode = 0; render() }, tbtn("Albums") { mode = 1; render() },
-            tbtn("Artists") { mode = 2; render() }, tbtn("Playlists") { mode = 3; render() }))
-        list = ListView(this).apply { layoutParams = LinearLayout.LayoutParams(-1, 0, 1f) }
-        list.setOnItemClickListener { _, _, i, _ ->
-            when (mode) {
-                0 -> playAt(i)
-                1, 2 -> { val k = keys[i]; val m = mode; mode = 0; render({ if (m == 1) it.album == k else it.artist == k }) }
-                else -> if (i == 0) newPlaylist(null) else { val n = keys[i - 1]; mode = 0; render(null, store.ids(n)) }
+        when (name) {
+            "Songs" -> {
+                val l = all.filter { matches(it) }
+                refreshSubtitle("${all.size} songs")
+                showMedia(l, "songs$query", ::songMore)
+            }
+            "Albums" -> {
+                val keys = all.map { it.album }.distinct().sorted().filter { query.isEmpty() || it.lowercase().contains(query) }
+                refreshSubtitle("${keys.size} albums")
+                val rows = keys.map { k -> val f = all.first { it.album == k }; Row(k, "${all.count { it.album == k }} songs", songId = f.id, albumId = f.albumId) }
+                showRows(rows, "albums$query", { i -> openDrill(1, keys[i]) })
+            }
+            "Artists" -> {
+                val keys = all.map { it.artist }.distinct().sorted().filter { query.isEmpty() || it.lowercase().contains(query) }
+                refreshSubtitle("${keys.size} artists")
+                val rows = keys.map { k -> Row(k, "${all.count { it.artist == k }} songs", icon = R.drawable.ic_person) }
+                showRows(rows, "artists$query", { i -> openDrill(2, keys[i]) })
+            }
+            "Folders" -> {
+                val keys = all.map { it.folder }.distinct().sorted().filter { query.isEmpty() || it.lowercase().contains(query) }
+                refreshSubtitle("${keys.size} folders")
+                val rows = keys.map { k ->
+                    Row(k.substringAfterLast('/').ifEmpty { "Other" }, "${all.count { it.folder == k }} songs  ·  ${k.ifEmpty { "Unknown location" }}", icon = R.drawable.ic_folder)
+                }
+                showRows(rows, "folders$query", { i -> openDrill(4, keys[i]) })
+            }
+            "Playlists" -> {
+                val pls = store.names()
+                refreshSubtitle("${pls.size} playlists")
+                val sm = smartNames.map { n -> Row(n, "${smart(n).size} songs  ·  Smart playlist", icon = smartIcon(n)) }
+                val k = sm.size
+                val rows = sm + listOf(Row("New playlist", "Create a playlist", icon = R.drawable.ic_add)) +
+                    pls.map { Row(it, "${store.ids(it).size} songs", icon = R.drawable.ic_queue) }
+                showRows(rows, "pl${pls.joinToString()}${all.size}", { i ->
+                    when {
+                        i < k -> openDrill(5, smartNames[i])
+                        i == k -> newPlaylist(null)
+                        else -> openDrill(3, pls[i - k - 1])
+                    }
+                }, { i -> if (i > k) playlistMenu(pls[i - k - 1]) })
+            }
+            else -> {
+                val l = trash.filter { matches(it) }
+                refreshSubtitle("${l.size} in trash")
+                showMedia(l, "trash$query", null)
             }
         }
-        list.setOnItemLongClickListener { _, _, i, _ -> if (mode == 0) addToPlaylist(shown[i]); true }
-        root.addView(list)
-        nowText = TextView(this).apply {
-            text = "Nothing playing  (tap for Now Playing)"; setTextColor(Color.WHITE); gravity = Gravity.CENTER; setPadding(0, dp(8), 0, 0)
-            setOnClickListener { startActivity(Intent(this@MainActivity, NowPlayingActivity::class.java)) }
-        }
-        root.addView(nowText)
-        seek = SeekBar(this)
-        seek.setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
-            override fun onProgressChanged(s: SeekBar, p: Int, user: Boolean) { if (user) ctl?.seekTo(p.toLong()) }
-            override fun onStartTrackingTouch(s: SeekBar) {}
-            override fun onStopTrackingTouch(s: SeekBar) {}
-        })
-        root.addView(seek)
-        playBtn = tbtn("▶") { ctl?.let { if (it.isPlaying) it.pause() else it.play() } }
-        root.addView(hrow(
-            tbtn("🔀") { ctl?.let { it.shuffleModeEnabled = !it.shuffleModeEnabled; toast("Shuffle " + if (it.shuffleModeEnabled) "on" else "off") } },
-            tbtn("⏮") { ctl?.seekToPrevious() }, playBtn, tbtn("⏭") { ctl?.seekToNext() },
-            tbtn("🔁") { ctl?.let {
-                it.repeatMode = when (it.repeatMode) { Player.REPEAT_MODE_OFF -> Player.REPEAT_MODE_ALL; Player.REPEAT_MODE_ALL -> Player.REPEAT_MODE_ONE; else -> Player.REPEAT_MODE_OFF }
-                toast(listOf("Repeat off", "Repeat one", "Repeat all")[it.repeatMode])
-            } }))
-        root.addView(hrow(tbtn("⏲ Sleep") { sleepTimer() },
-            tbtn("🖼 Gallery") { startActivity(Intent(this, GalleryActivity::class.java)) },
-            tbtn("🎬 Video") { startActivity(Intent(this, VideoActivity::class.java)) }))
-        setContentView(root)
-        releaseIsland = Island.attach(this, "m")
-
-        val perms = if (Build.VERSION.SDK_INT >= 33) arrayOf(Manifest.permission.READ_MEDIA_AUDIO, Manifest.permission.READ_MEDIA_IMAGES, Manifest.permission.READ_MEDIA_VIDEO, Manifest.permission.POST_NOTIFICATIONS)
-        else arrayOf(Manifest.permission.READ_EXTERNAL_STORAGE)
-        if (perms.all { checkSelfPermission(it) == PackageManager.PERMISSION_GRANTED }) start() else requestPermissions(perms, 1)
     }
 
-    override fun onRequestPermissionsResult(r: Int, p: Array<out String>, g: IntArray) { start() }
-    override fun onResume() { super.onResume(); if (started && mode == 3) render() }
-    private fun toast(s: String) = Toast.makeText(this, s, Toast.LENGTH_SHORT).show()
+    private val smartNames = listOf("Most played", "Recently added", "Never played", "Recently played")
 
-    private fun newPlaylist(song: Song?) = askText("New playlist") { n ->
-        store.create(n); song?.let { store.add(n, it.id) }; if (mode == 3) render()
+    private fun smartIcon(n: String) = when (n) {
+        "Most played" -> R.drawable.ic_equalizer
+        "Recently added" -> R.drawable.ic_add
+        "Never played" -> R.drawable.ic_headphones
+        else -> R.drawable.ic_restore
     }
 
-    private fun addToPlaylist(s: Song) {
-        val n = store.names()
-        AlertDialog.Builder(this).setTitle("Add to playlist").setItems((n + "➕ New playlist").toTypedArray()) { _, w ->
-            if (w == n.size) newPlaylist(s) else { store.add(n[w], s.id); toast("Added to ${n[w]}") }
-        }.show()
+    /** Rule-based playlists. They update by themselves as you listen. */
+    private fun smart(n: String): List<Media> = when (n) {
+        "Most played" -> all.filter { store.count(it.id) > 0 }.sortedByDescending { store.count(it.id) }.take(100)
+        "Recently added" -> all.sortedByDescending { it.added }.take(100)
+        "Never played" -> all.filter { store.count(it.id) == 0 }
+        else -> { val byId = all.associateBy { it.id }; store.history().mapNotNull { byId[it] } }
     }
 
-    private fun sleepTimer() {
-        val opts = intArrayOf(0, 15, 30, 60)
-        sleepIdx = (sleepIdx + 1) % opts.size
-        h.removeCallbacks(sleepTask)
-        if (opts[sleepIdx] > 0) { h.postDelayed(sleepTask, opts[sleepIdx] * 60000L); toast("Sleep in ${opts[sleepIdx]} min") } else toast("Sleep timer off")
-    }
-
-    private fun start() {
-        if (started) return
-        started = true
-        try {
-            contentResolver.query(MediaStore.Audio.Media.EXTERNAL_CONTENT_URI,
-                arrayOf("_id", "title", "artist", "album", "album_id"),
-                "is_music != 0", null, "title COLLATE NOCASE")?.use { c ->
-                while (c.moveToNext()) songs.add(Song(c.getLong(0), c.getString(1) ?: "Unknown", c.getString(2) ?: "Unknown", c.getString(3) ?: "Unknown", c.getLong(4)))
-            }
-        } catch (e: SecurityException) { toast("Allow music access to see your songs") }
+    private fun openDrill(type: Int, key: String) {
+        drillType = type; drillKey = key; drill = key
         render()
-        val f = MediaController.Builder(this, SessionToken(this, ComponentName(this, PlaybackService::class.java))).buildAsync()
-        f.addListener({
-            val c = f.get(); ctl = c
-            c.addListener(object : Player.Listener {
-                override fun onIsPlayingChanged(p: Boolean) { playBtn.text = if (p) "⏸" else "▶" }
-                override fun onMediaMetadataChanged(m: MediaMetadata) { nowText.text = "${m.title ?: ""} — ${m.artist ?: ""}" }
-            })
-            tick()
-        }, ContextCompat.getMainExecutor(this))
     }
 
-    private fun tick() {
-        ctl?.let { if (it.duration > 0) { seek.max = it.duration.toInt(); seek.progress = it.currentPosition.toInt() } }
-        h.postDelayed({ tick() }, 500)
+    override fun openItem(m: Media, index: Int, items: List<Media>) { playList(items, index) }
+
+    private fun playList(items: List<Media>, index: Int) {
+        val mi = items.map {
+            MediaItem.Builder().setMediaId(it.id.toString()).setUri(it.uri)
+                .setMediaMetadata(
+                    MediaMetadata.Builder().setTitle(it.label).setArtist(it.artist).setAlbumTitle(it.album)
+                        .setArtworkUri(artUri(it.albumId)).build()
+                ).build()
+        }
+        ctl?.run { setMediaItems(mi, index, 0); prepare(); play() } ?: toast("Player is starting, try again")
     }
 
-    private fun render(filter: ((Song) -> Boolean)? = null, ids: List<Long>? = null) {
-        val rows: List<Row>
-        when (mode) {
-            0 -> {
-                shown = if (ids != null) ids.mapNotNull { i -> songs.find { it.id == i } } else songs.filter(filter ?: { true })
-                rows = shown.map { Row(it.title, it.artist, artUri(it.albumId)) }
+    // ---------- menus ----------
+    private fun songMore(m: Media) {
+        sheet(m.label, m.artist, listOf(
+            Act(R.drawable.ic_playlist_add, "Add to playlist") { addToPlaylist(listOf(m)) },
+            Act(R.drawable.ic_edit, "Edit song info") { editInfo(m) },
+            Act(R.drawable.ic_rename, "Rename file") { renameDialog(m) },
+            Act(R.drawable.ic_share, "Share") { shareMedia(listOf(m), K_AUDIO) },
+            Act(R.drawable.ic_delete, "Delete", true) { deleteItems(listOf(m)) }
+        ))
+    }
+
+    override fun selectionActions(items: List<Media>): List<Act> {
+        val a = ArrayList<Act>()
+        a.add(Act(R.drawable.ic_playlist_add, "Add to playlist") { addToPlaylist(items) })
+        if (items.size == 1) a.add(Act(R.drawable.ic_edit, "Edit") { editInfo(items[0]) })
+        a.add(Act(R.drawable.ic_share, "Share") { shareMedia(items, K_AUDIO) })
+        if (drill != null && drillType == 3) a.add(Act(R.drawable.ic_close, "Remove from playlist") {
+            store.remove(drillKey, items.map { it.id }.toSet()); sel.clear(); render()
+        })
+        a.add(Act(R.drawable.ic_delete, "Delete", true) { deleteItems(items) })
+        return a
+    }
+
+    private fun editInfo(m: Media) {
+        form("Edit song info", listOf("Title" to m.title, "Artist" to m.artist)) { v ->
+            store.setMeta(m.id, v[0].ifEmpty { m.title }, v[1].ifEmpty { m.artist })
+            sel.clear(); toast("Saved"); reload()
+        }
+    }
+
+    private fun newPlaylist(then: List<Media>?) {
+        askText("New playlist", "Playlist name", "", "Create") { n ->
+            store.create(n)
+            then?.forEach { store.add(n, it.id) }
+            if (then != null) { sel.clear(); toast("Added to $n") }
+            render()
+        }
+    }
+
+    private fun addToPlaylist(items: List<Media>) {
+        val n = store.names()
+        val acts = ArrayList<Act>()
+        acts.add(Act(R.drawable.ic_add, "New playlist") { newPlaylist(items) })
+        n.forEach { name -> acts.add(Act(R.drawable.ic_queue, name) { items.forEach { store.add(name, it.id) }; sel.clear(); toast("Added to $name") }) }
+        sheet("Add to playlist", "${items.size} song" + if (items.size == 1) "" else "s", acts)
+    }
+
+    private fun playlistMenu(name: String) {
+        sheet(name, "${store.ids(name).size} songs", listOf(
+            Act(R.drawable.ic_rename, "Rename") {
+                askText("Rename playlist", "Playlist name", name, "Rename") { n -> store.rename(name, n); render() }
+            },
+            Act(R.drawable.ic_delete, "Delete playlist", true) {
+                confirm("Delete playlist?", "\"$name\" will be removed. Your songs stay on the phone.", "Delete", true) { store.deletePlaylist(name); render() }
             }
-            1 -> { keys = songs.map { it.album }.distinct().sorted(); rows = keys.map { k -> Row(k, "${songs.count { it.album == k }} songs", songs.firstOrNull { it.album == k }?.let { artUri(it.albumId) }) } }
-            2 -> { keys = songs.map { it.artist }.distinct().sorted(); rows = keys.map { Row(it, "", null) } }
-            else -> { keys = store.names(); rows = listOf(Row("➕ New playlist", "", null)) + keys.map { Row(it, "${store.ids(it).size} songs", null) } }
-        }
-        list.adapter = RowAdapter(this, rows, ld)
+        ))
     }
 
-    private fun playAt(i: Int) {
-        val items = shown.map {
-            MediaItem.Builder().setMediaId(it.id.toString())
-                .setUri(ContentUris.withAppendedId(MediaStore.Audio.Media.EXTERNAL_CONTENT_URI, it.id))
-                .setMediaMetadata(MediaMetadata.Builder().setTitle(it.title).setArtist(it.artist).setAlbumTitle(it.album).setArtworkUri(artUri(it.albumId)).build()).build()
+    // ---------- mini player ----------
+    override fun onFrame() {
+        val p = pal
+        miniArt = ImageView(this).apply { scaleType = ImageView.ScaleType.CENTER_CROP; setBackgroundColor(p.surface2); clipRound(dpf(12f)) }
+        miniTitle = tv("", 15f, p.text, 1, 1)
+        miniSub = tv("", 12.5f, p.dim, 0, 1)
+        miniPlay = ibtn(R.drawable.ic_play, p.onAccent, p.ripple, "Play or pause", 44, 10, p.accent) {
+            ctl?.let { if (it.isPlaying) it.pause() else it.play(); miniPlay.bounce() }
         }
-        ctl?.run { setMediaItems(items, i, 0); prepare(); play() }
+        val next = ibtn(R.drawable.ic_next, p.text, p.ripple, "Next song", 40, 9) { ctl?.seekToNext() }
+        miniProg = View(this).apply { setBackgroundColor(p.accent) }
+        val col = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; addView(miniTitle); addView(miniSub) }
+        val row = LinearLayout(this).apply {
+            gravity = Gravity.CENTER_VERTICAL; setPadding(dp(10), dp(8), dp(8), dp(8))
+            addView(miniArt, LinearLayout.LayoutParams(dp(46), dp(46)))
+            addView(col, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply { setMargins(dp(12), 0, dp(8), 0) })
+            addView(next); addView(miniPlay)
+        }
+        miniCard = FrameLayout(this).apply {
+            background = rbg(p.surface, dpf(24f), p.ripple, if (p.amoled) p.tint(0x66) else p.edge)
+            elevation = dpf(6f); clipRound(dpf(24f)); visibility = View.GONE; isClickable = true
+            setOnClickListener { open(Intent(this@MainActivity, NowPlayingActivity::class.java)) }
+            addView(row, FrameLayout.LayoutParams(-1, -2))
+            addView(miniProg, FrameLayout.LayoutParams(0, dp(3), Gravity.BOTTOM or Gravity.START))
+        }
+        bottom.addView(miniCard, FrameLayout.LayoutParams(-1, -2).apply { setMargins(dp(12), dp(4), dp(12), dp(10)) })
+
+        val fut = MediaController.Builder(this, SessionToken(this, ComponentName(this, PlaybackService::class.java))).buildAsync()
+        fut.addListener({
+            try {
+                val c = fut.get(); ctl = c
+                c.addListener(object : Player.Listener {
+                    override fun onEvents(player: Player, events: Player.Events) { syncMini() }
+                })
+                syncMini()
+            } catch (e: Exception) {
+            }
+        }, ContextCompat.getMainExecutor(this))
+        controllerFuture = fut
     }
 
-    override fun onDestroy() { h.removeCallbacksAndMessages(null); releaseIsland(); ctl?.release(); super.onDestroy() }
+    private var controllerFuture: com.google.common.util.concurrent.ListenableFuture<MediaController>? = null
+
+    private fun syncMini() {
+        val c = ctl ?: return
+        val has = c.mediaItemCount > 0
+        val m = c.mediaMetadata
+        miniTitle.text = m.title ?: ""
+        miniSub.text = m.artist ?: ""
+        miniPlay.setImageResource(if (c.isPlaying) R.drawable.ic_pause else R.drawable.ic_play)
+        val id = c.currentMediaItem?.mediaId?.toLongOrNull()
+        if (id != null) Art.load(this, miniArt, id, m.artworkUri?.lastPathSegment?.toLongOrNull() ?: 0L, ld, pal.dim)
+        if (has && miniCard.visibility != View.VISIBLE) {
+            miniCard.visibility = View.VISIBLE
+            if (Theme.anim(this)) { miniCard.translationY = dpf(80f); miniCard.animate().translationY(0f).setDuration(320).start() }
+        } else if (!has) miniCard.visibility = View.GONE
+    }
+
+    private val tick = object : Runnable {
+        override fun run() {
+            ctl?.let {
+                if (it.duration > 0 && ::miniCard.isInitialized && miniCard.width > 0) {
+                    val lp = miniProg.layoutParams as FrameLayout.LayoutParams
+                    lp.width = (miniCard.width * (it.currentPosition.toFloat() / it.duration)).toInt().coerceAtLeast(0)
+                    miniProg.layoutParams = lp
+                }
+            }
+            if (ticking) h.postDelayed(this, 500)
+        }
+    }
+
+    override fun onResume() { super.onResume(); ticking = true; h.post(tick); syncMini() }
+    override fun onPause() { ticking = false; h.removeCallbacks(tick); super.onPause() }
+
+    override fun onDestroy() {
+        h.removeCallbacksAndMessages(null)
+        controllerFuture?.let { MediaController.releaseFuture(it) }
+        super.onDestroy()
+    }
 }

@@ -1,71 +1,128 @@
 package com.jeevan.media
 
-import android.app.AlertDialog
 import android.content.Intent
-import android.content.SharedPreferences
-import android.graphics.Color
-import android.os.Bundle
-import android.view.View
-import android.widget.*
 
-class GalleryActivity : BaseActivity() {
-    private var all = listOf<Media>()
-    private var trash = listOf<Media>()
-    private var tab = 0
-    private lateinit var grid: GridView
-    private lateinit var albums: ListView
-    private lateinit var prefs: SharedPreferences
-    private val ld by lazy { loader(this) }
-    private var rel: () -> Unit = {}
+/** Photos: grid, albums, favourites and trash, with multi-select, delete, edit, copy/move to album. */
+class GalleryActivity : SectionActivity() {
+    override val sec = "g"
+    override val heading = "Gallery"
+    override val kind = K_IMAGE
+    override val emptyMsg = "No photos found on this phone"
 
-    override fun onCreate(b: Bundle?) {
-        super.onCreate(b)
-        prefs = getSharedPreferences("jm", 0)
-        val root = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL; setBackgroundColor(Color.parseColor("#120A24")); setPadding(dp(8), dp(36), dp(8), dp(4))
+    override fun render() {
+        if (!loaded) return
+        val names = ArrayList<String>(listOf("Photos", "Albums", "Favorites", "Tools"))
+        if (hasTrash) names.add("Trash")
+        if (tabs != names) setTabs(names)
+        if (drill != null) {
+            val l = all.filter { it.bucket == drill && matches(it) }
+            refreshSubtitle("")
+            showPhotos(l, "album$drill$query")
+            return
         }
-        root.addView(TextView(this).apply { text = "Gallery"; textSize = 26f; setTextColor(Color.WHITE); setPadding(dp(8), 0, 0, dp(8)) })
-        root.addView(hrow(tbtn("Photos") { tab = 0; refresh() }, tbtn("Albums") { tab = 1; refresh() },
-            tbtn("Favorites") { tab = 2; refresh() }, tbtn("Trash") { tab = 3; refresh() }))
-        grid = GridView(this).apply { numColumns = 3; horizontalSpacing = dp(2); verticalSpacing = dp(2); layoutParams = LinearLayout.LayoutParams(-1, 0, 1f) }
-        albums = ListView(this).apply { layoutParams = LinearLayout.LayoutParams(-1, 0, 1f); visibility = View.GONE }
-        root.addView(grid); root.addView(albums)
-        setContentView(root)
-        rel = Island.attach(this, "g")
-        ensurePerms()
-    }
-
-    override fun onReady() { reload() }
-    private fun reload() { all = queryMedia(this, false); trash = queryMedia(this, false, true); refresh() }
-    override fun onResume() { super.onResume(); if (all.isNotEmpty()) reload() }
-
-    @Deprecated("Deprecated in Java")
-    override fun onActivityResult(r: Int, res: Int, d: Intent?) { if (r == 9) reload() }
-
-    private fun showGrid(list: List<Media>, trashed: Boolean = false) {
-        grid.visibility = View.VISIBLE; albums.visibility = View.GONE
-        grid.adapter = ThumbAdapter(this, list, ld)
-        grid.setOnItemClickListener { _, _, i, _ ->
-            if (!trashed) { Shared.list = list; Shared.index = i; startActivity(Intent(this, ViewerActivity::class.java)) }
-            else AlertDialog.Builder(this).setItems(arrayOf("Restore", "Delete forever")) { _, w ->
-                if (w == 0) trashRequest(listOf(list[i].uri), false, 9) else deleteRequest(listOf(list[i].uri), 9)
-            }.show()
-        }
-    }
-
-    private fun refresh() {
-        when (tab) {
-            0 -> showGrid(all)
-            2 -> { val f = prefs.getStringSet("fav", emptySet()) ?: emptySet(); showGrid(all.filter { f.contains(it.id.toString()) }) }
-            3 -> { if (trash.isEmpty()) Toast.makeText(this, "Trash is empty (needs Android 11+)", Toast.LENGTH_SHORT).show(); showGrid(trash, true) }
+        when (tabs[tab]) {
+            "Photos" -> {
+                refreshSubtitle("${all.size} photos")
+                showPhotos(all.filter { matches(it) }, "photos$query")
+            }
+            "Albums" -> {
+                val names2 = all.map { it.bucket }.distinct().sorted().filter { query.isEmpty() || it.lowercase().contains(query) }
+                refreshSubtitle("${names2.size} albums")
+                val rows = names2.map { n -> Row(n, "${all.count { it.bucket == n }} items", all.first { it.bucket == n }.uri) }
+                showRows(rows, "albums$query", { i -> drill = names2[i]; render() })
+            }
+            "Tools" -> {
+                refreshSubtitle("")
+                val rows = listOf(
+                    Row("Private vault", "Photos locked with a PIN or fingerprint", icon = R.drawable.ic_lock),
+                    Row("Find duplicates and similar photos", "Free up space safely. You choose what to delete", icon = R.drawable.ic_copy)
+                )
+                showRows(rows, "gtools", { i ->
+                    if (i == 0) open(Intent(this, VaultActivity::class.java)) else open(Intent(this, DuplicatesActivity::class.java))
+                })
+            }
+            "Favorites" -> {
+                val f = store.favs()
+                val l = all.filter { f.contains(it.id.toString()) && matches(it) }
+                refreshSubtitle("${l.size} favorites")
+                showPhotos(l, "favs$query${l.size}")
+            }
             else -> {
-                grid.visibility = View.GONE; albums.visibility = View.VISIBLE
-                val names = all.map { it.bucket }.distinct().sorted()
-                albums.adapter = RowAdapter(this, names.map { n -> Row(n, "${all.count { it.bucket == n }} items", all.first { it.bucket == n }.uri) }, ld)
-                albums.setOnItemClickListener { _, _, i, _ -> tab = 0; showGrid(all.filter { it.bucket == names[i] }) }
+                val l = trash.filter { matches(it) }
+                refreshSubtitle("${l.size} in trash")
+                showPhotos(l, "trash$query")
             }
         }
     }
 
-    override fun onDestroy() { rel(); super.onDestroy() }
+    override fun openItem(m: Media, index: Int, items: List<Media>) {
+        Shared.list = items; Shared.index = index
+        open(Intent(this, ViewerActivity::class.java))
+    }
+
+    override fun selectionActions(items: List<Media>): List<Act> {
+        val a = ArrayList<Act>()
+        val f = store.favs()
+        val allFav = items.all { f.contains(it.id.toString()) }
+        a.add(Act(if (allFav) R.drawable.ic_heart else R.drawable.ic_heart_o, if (allFav) "Remove from favorites" else "Add to favorites") {
+            store.setFavs(items.map { it.id }, !allFav); sel.clear(); render()
+        })
+        if (items.size == 1) a.add(Act(R.drawable.ic_edit, "Edit") { open(Intent(this, EditActivity::class.java).putExtra("uri", items[0].uri.toString())) })
+        a.add(Act(R.drawable.ic_filter, "Batch edit (look, size, quality)") {
+            open(Intent(this, BatchActivity::class.java)
+                .putStringArrayListExtra("uris", ArrayList(items.map { it.uri.toString() }))
+                .putStringArrayListExtra("names", ArrayList(items.map { it.name })))
+        })
+        if (items.size > 1) a.add(Act(R.drawable.ic_rename, "Rename in order") {
+            askText("Rename ${items.size} photos", "Name, e.g. Holiday", "", "Rename") { n ->
+                val clean = n.trim().replace(Regex("[^A-Za-z0-9 _-]"), "")
+                if (clean.isEmpty()) toast("Use letters or numbers") else renameMany(items, clean) { k -> sel.clear(); toast("Renamed $k photos"); reload() }
+            }
+        })
+        a.add(Act(R.drawable.ic_lock, "Move to private vault") { toVault(items) })
+        a.add(Act(R.drawable.ic_share, "Share") { shareMedia(items, K_IMAGE) })
+        a.add(Act(R.drawable.ic_copy, "Copy or move to album") { albumSheet(items) })
+        a.add(Act(R.drawable.ic_delete, "Delete", true) { deleteItems(items) })
+        return a
+    }
+
+    /** Encrypts the photos into the private vault, then permanently deletes the originals (after the system asks you). */
+    private fun toVault(items: List<Media>) {
+        if (!Vault.hasPin(this)) {
+            confirm("Set up your vault first", "Choose a PIN, then come back and move your photos in.", "Set PIN") { open(Intent(this, VaultActivity::class.java)) }
+            return
+        }
+        confirm("Move ${items.size} to the private vault?",
+            "They are encrypted inside Jeevan Media and removed from your gallery. Android will ask you to confirm the delete. If you uninstall the app, vault photos are lost.", "Move") {
+            toast("Encrypting…")
+            Thread {
+                val moved = items.filter { Vault.add(this, it.uri, it.name) }
+                runOnUiThread {
+                    if (moved.isEmpty()) toast("Couldn't move these photos")
+                    else eraseItems(moved) { sel.clear(); toast("Moved ${moved.size} to the vault"); reload() }
+                }
+            }.start()
+        }
+    }
+
+    private fun albumSheet(items: List<Media>) {
+        val buckets = all.map { it.bucket }.distinct().sorted()
+        val acts = ArrayList<Act>()
+        acts.add(Act(R.drawable.ic_add, "New album") { askText("New album", "Album name", "", "Create") { n -> copyMove(items, n) } })
+        buckets.forEach { b -> acts.add(Act(R.drawable.ic_folder, b) { copyMove(items, b) }) }
+        sheet("Choose album", "${items.size} item" + if (items.size == 1) "" else "s", acts)
+    }
+
+    private fun copyMove(items: List<Media>, album: String) {
+        sheet(album, "", listOf(
+            Act(R.drawable.ic_copy, "Copy here") {
+                val n = items.count { copyToAlbum(this, it, album) != null }
+                sel.clear(); toast("Copied $n to $album"); reload()
+            },
+            Act(R.drawable.ic_move, "Move here") {
+                val ok = items.filter { copyToAlbum(this, it, album) != null }
+                if (ok.isEmpty()) toast("Couldn't copy") else trashItems(ok) { sel.clear(); toast("Moved ${ok.size} to $album"); reload() }
+            }
+        ))
+    }
 }

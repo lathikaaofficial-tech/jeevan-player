@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="splash_bg">#F6F4FB</color>
+    <color name="widget_card">#F2FFFFFF</color>
+    <color name="widget_text">#1B1530</color>
+    <color name="widget_dim">#6E6687</color>
+    <color name="widget_accent">#8B5CF6</color>
+</resources>

@@ -4,26 +4,41 @@
     <uses-permission android:name="android.permission.READ_MEDIA_IMAGES"/>
     <uses-permission android:name="android.permission.READ_MEDIA_VIDEO"/>
     <uses-permission android:name="android.permission.READ_EXTERNAL_STORAGE" android:maxSdkVersion="32"/>
+    <uses-permission android:name="android.permission.WRITE_EXTERNAL_STORAGE" android:maxSdkVersion="28"/>
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS"/>
+    <uses-permission android:name="android.permission.RECORD_AUDIO"/>
+    <uses-permission android:name="android.permission.ACCESS_MEDIA_LOCATION"/>
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE"/>
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK"/>
     <application android:label="Jeevan Media" android:icon="@drawable/ic_launcher"
-        android:roundIcon="@drawable/ic_launcher" android:theme="@android:style/Theme.Material.NoActionBar">
-        <activity android:name=".MainActivity" android:exported="true">
+        android:roundIcon="@drawable/ic_launcher" android:theme="@style/AppTheme"
+        android:requestLegacyExternalStorage="true">
+        <activity android:name=".MainActivity" android:exported="true" android:launchMode="singleTop">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN"/>
                 <category android:name="android.intent.category.LAUNCHER"/>
             </intent-filter>
         </activity>
+        <activity android:name=".HomeActivity" android:exported="false" android:launchMode="singleTop"/>
         <activity android:name=".GalleryActivity" android:exported="false"/>
         <activity android:name=".VideoActivity" android:exported="false"/>
         <activity android:name=".ViewerActivity" android:exported="false"/>
         <activity android:name=".EditActivity" android:exported="false"/>
+        <activity android:name=".TrimActivity" android:exported="false"/>
+        <activity android:name=".ToolsActivity" android:exported="false"/>
+        <activity android:name=".BatchActivity" android:exported="false"/>
+        <activity android:name=".VaultActivity" android:exported="false" android:excludeFromRecents="true"/>
+        <activity android:name=".DuplicatesActivity" android:exported="false"/>
+        <activity android:name=".SettingsActivity" android:exported="false"/>
         <activity android:name=".NowPlayingActivity" android:exported="false"/>
         <activity android:name=".PlayerActivity" android:exported="false" android:supportsPictureInPicture="true"
             android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout|keyboardHidden"/>
         <service android:name=".PlaybackService" android:exported="true" android:foregroundServiceType="mediaPlayback">
             <intent-filter><action android:name="androidx.media3.session.MediaSessionService"/></intent-filter>
         </service>
+        <receiver android:name=".MusicWidget" android:exported="false">
+            <intent-filter><action android:name="android.appwidget.action.APPWIDGET_UPDATE"/></intent-filter>
+            <meta-data android:name="android.appwidget.provider" android:resource="@xml/widget_music_info"/>
+        </receiver>
     </application>
 </manifest>

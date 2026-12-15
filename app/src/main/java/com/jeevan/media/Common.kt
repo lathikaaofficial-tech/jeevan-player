@@ -1,111 +1,389 @@
 package com.jeevan.media
 
+import android.Manifest
 import android.app.Activity
+import android.app.PendingIntent
+import android.app.RecoverableSecurityException
+import android.content.ContentResolver
 import android.content.ContentUris
+import android.content.ContentValues
 import android.content.Context
+import android.content.Intent
+import android.content.pm.PackageManager
+import android.graphics.Bitmap
 import android.graphics.Color
 import android.net.Uri
 import android.os.Build
+import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
+import android.provider.MediaStore
+import android.util.LruCache
+import android.util.Size
+import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup
-import android.widget.*
+import android.widget.BaseAdapter
+import android.widget.FrameLayout
+import android.widget.ImageView
+import android.widget.LinearLayout
+import android.widget.TextView
 import coil.ImageLoader
 import coil.decode.VideoFrameDecoder
 import coil.load
+import java.util.concurrent.Executors
 
-class Media(val id: Long, val uri: Uri, val name: String, val bucket: String, val dur: Long)
+const val K_AUDIO = 0
+const val K_VIDEO = 1
+const val K_IMAGE = 2
 
+class Media(
+    val id: Long, val uri: Uri, val name: String, val bucket: String, val dur: Long,
+    val title: String = "", val artist: String = "", val album: String = "", val albumId: Long = 0L,
+    val size: Long = 0L, val added: Long = 0L, val folder: String = ""
+) {
+    val label: String get() = if (title.isNotEmpty()) title else name
+}
+
+/** The list that is handed from a gallery / video list to the viewer / player. */
 object Shared { var list: List<Media> = emptyList(); var index = 0 }
-
-fun Context.dp(v: Int) = (v * resources.displayMetrics.density).toInt()
-
-fun Context.tbtn(t: String, f: () -> Unit) = Button(this).apply {
-    text = t; setTextColor(Color.WHITE); setBackgroundColor(Color.TRANSPARENT); isAllCaps = false
-    layoutParams = LinearLayout.LayoutParams(0, dp(48), 1f); setOnClickListener { f() }
-}
-
-fun Context.hrow(vararg v: View) = LinearLayout(this).apply {
-    orientation = LinearLayout.HORIZONTAL; v.forEach { addView(it) }
-}
 
 fun loader(c: Context) = ImageLoader.Builder(c).components { add(VideoFrameDecoder.Factory()) }.build()
 
-fun fmtDur(ms: Long): String {
-    val s = ms / 1000
-    return if (s >= 3600) "%d:%02d:%02d".format(s / 3600, s / 60 % 60, s % 60) else "%d:%02d".format(s / 60, s % 60)
-}
+fun artUri(albumId: Long): Uri = ContentUris.withAppendedId(Uri.parse("content://media/external/audio/albumart"), albumId)
 
-fun queryMedia(c: Context, video: Boolean, trashed: Boolean = false): List<Media> {
+fun audioUri(id: Long): Uri = ContentUris.withAppendedId(MediaStore.Audio.Media.EXTERNAL_CONTENT_URI, id)
+
+fun queryMedia(c: Context, kind: Int, trashed: Boolean = false): List<Media> {
     if (trashed && Build.VERSION.SDK_INT < 30) return emptyList()
-    val base = if (video) android.provider.MediaStore.Video.Media.EXTERNAL_CONTENT_URI else android.provider.MediaStore.Images.Media.EXTERNAL_CONTENT_URI
-    val cols = if (video) arrayOf("_id", "_display_name", "bucket_display_name", "duration") else arrayOf("_id", "_display_name", "bucket_display_name")
+    val base = when (kind) {
+        K_AUDIO -> MediaStore.Audio.Media.EXTERNAL_CONTENT_URI
+        K_VIDEO -> MediaStore.Video.Media.EXTERNAL_CONTENT_URI
+        else -> MediaStore.Images.Media.EXTERNAL_CONTENT_URI
+    }
+    val cols = when (kind) {
+        K_AUDIO -> arrayOf("_id", "_display_name", "title", "artist", "album", "album_id", "duration", "_size", "date_added", if (Build.VERSION.SDK_INT >= 29) "relative_path" else "_data")
+        K_VIDEO -> arrayOf("_id", "_display_name", "bucket_display_name", "duration", "_size", "date_added")
+        else -> arrayOf("_id", "_display_name", "bucket_display_name", "_size", "date_added")
+    }
     val out = ArrayList<Media>()
+    val st = Store(c)
     try {
-        val cur = if (trashed) c.contentResolver.query(base, cols, android.os.Bundle().apply { putInt(android.provider.MediaStore.QUERY_ARG_MATCH_TRASHED, android.provider.MediaStore.MATCH_ONLY) }, null)
-        else c.contentResolver.query(base, cols, null, null, "date_added DESC")
+        val cur = if (trashed) {
+            val b = Bundle().apply { putInt(MediaStore.QUERY_ARG_MATCH_TRASHED, MediaStore.MATCH_ONLY) }
+            c.contentResolver.query(base, cols, b, null)
+        } else {
+            c.contentResolver.query(
+                base, cols, if (kind == K_AUDIO) "is_music != 0" else null, null,
+                if (kind == K_AUDIO) "title COLLATE NOCASE" else "date_added DESC"
+            )
+        }
         cur?.use { q ->
             while (q.moveToNext()) {
                 val id = q.getLong(0)
-                out.add(Media(id, ContentUris.withAppendedId(base, id), q.getString(1) ?: "", q.getString(2) ?: "Other", if (video) q.getLong(3) else 0L))
+                val name = q.getString(1) ?: ""
+                val uri = ContentUris.withAppendedId(base, id)
+                when (kind) {
+                    K_AUDIO -> {
+                        var t = clean(q.getString(2), name.substringBeforeLast('.'))
+                        var a = clean(q.getString(3), "Unknown artist")
+                        st.meta(id)?.let { t = it.first; a = it.second }
+                        val raw = q.getString(9) ?: ""
+                        val folder = if (Build.VERSION.SDK_INT >= 29) raw.trimEnd('/')
+                            else raw.substringBeforeLast('/', "").removePrefix("/storage/emulated/0/").removePrefix("/")
+                        out.add(Media(id, uri, name, "", q.getLong(6), t, a, clean(q.getString(4), "Unknown album"), q.getLong(5), q.getLong(7), q.getLong(8), folder))
+                    }
+                    K_VIDEO -> out.add(Media(id, uri, name, q.getString(2) ?: "Other", q.getLong(3), name.substringBeforeLast('.'), "", "", 0L, q.getLong(4), q.getLong(5)))
+                    else -> out.add(Media(id, uri, name, q.getString(2) ?: "Other", 0L, name.substringBeforeLast('.'), "", "", 0L, q.getLong(3), q.getLong(4)))
+                }
             }
         }
-    } catch (e: SecurityException) { }
+    } catch (e: SecurityException) {
+    } catch (e: IllegalArgumentException) {
+    }
     return out
 }
 
-abstract class BaseActivity : Activity() {
-    abstract fun onReady()
-    private fun need() = if (Build.VERSION.SDK_INT >= 33)
-        arrayOf(android.Manifest.permission.READ_MEDIA_AUDIO, android.Manifest.permission.READ_MEDIA_IMAGES, android.Manifest.permission.READ_MEDIA_VIDEO)
-    else arrayOf(android.Manifest.permission.READ_EXTERNAL_STORAGE)
-    fun ensurePerms() {
-        val p = need()
-        if (p.all { checkSelfPermission(it) == android.content.pm.PackageManager.PERMISSION_GRANTED }) onReady() else requestPermissions(p, 7)
-    }
-    override fun onRequestPermissionsResult(r: Int, p: Array<out String>, g: IntArray) { onReady() }
-}
-
-class ThumbAdapter(val c: Context, val items: List<Media>, val ld: ImageLoader) : BaseAdapter() {
-    override fun getCount() = items.size
-    override fun getItem(p: Int) = items[p]
-    override fun getItemId(p: Int) = items[p].id
-    override fun getView(p: Int, v: View?, g: ViewGroup): View {
-        val iv = (v as? ImageView) ?: (object : ImageView(c) {
-            override fun onMeasure(w: Int, h: Int) { super.onMeasure(w, w) }
-        }).apply { scaleType = ImageView.ScaleType.CENTER_CROP; setBackgroundColor(0xFF1E1338.toInt()) }
-        iv.load(items[p].uri, ld)
-        return iv
-    }
-}
-
-class Row(val t: String, val s: String, val art: Uri?)
-
-class RowAdapter(val c: Context, val rows: List<Row>, val ld: ImageLoader) : BaseAdapter() {
-    override fun getCount() = rows.size
-    override fun getItem(p: Int) = rows[p]
-    override fun getItemId(p: Int) = p.toLong()
-    override fun getView(p: Int, v: View?, g: ViewGroup): View {
-        val r = rows[p]
-        val img = ImageView(c).apply {
-            scaleType = ImageView.ScaleType.CENTER_CROP; setBackgroundColor(0xFF2A1B4D.toInt())
-            layoutParams = LinearLayout.LayoutParams(c.dp(52), c.dp(52))
-        }
-        r.art?.let { img.load(it, ld) }
-        val t = TextView(c).apply {
-            text = r.t + (if (r.s.isEmpty()) "" else "\n" + r.s); setTextColor(Color.WHITE); setPadding(c.dp(12), 0, 0, 0); maxLines = 2
-        }
-        return LinearLayout(c).apply { gravity = android.view.Gravity.CENTER_VERTICAL; setPadding(c.dp(4), c.dp(6), c.dp(4), c.dp(6)); addView(img); addView(t) }
-    }
-}
-
-fun artUri(albumId: Long): Uri = ContentUris.withAppendedId(Uri.parse("content://media/external/audio/albumart"), albumId)
-
+/** Playlists, favourites, edited song info and remembered playback positions. */
 class Store(c: Context) {
-    private val p = c.getSharedPreferences("jm", 0)
+    private val p = c.applicationContext.getSharedPreferences("jm", 0)
+
     fun names() = (p.getStringSet("pl_names", emptySet()) ?: emptySet()).sorted()
     fun ids(n: String) = (p.getString("pl_$n", "") ?: "").split(",").filter { it.isNotEmpty() }.map { it.toLong() }
     fun create(n: String) { p.edit().putStringSet("pl_names", (names() + n).toSet()).apply() }
     fun add(n: String, id: Long) { if (!ids(n).contains(id)) p.edit().putString("pl_$n", (ids(n) + id).joinToString(",")).apply() }
+    fun remove(n: String, rm: Set<Long>) { p.edit().putString("pl_$n", ids(n).filter { !rm.contains(it) }.joinToString(",")).apply() }
+    fun deletePlaylist(n: String) { p.edit().putStringSet("pl_names", (names() - n).toSet()).remove("pl_$n").apply() }
+    fun rename(old: String, new: String) {
+        val l = ids(old)
+        p.edit().putStringSet("pl_names", (names() - old + new).toSet()).remove("pl_$old").putString("pl_$new", l.joinToString(",")).apply()
+    }
+
+    fun favs(): Set<String> = p.getStringSet("fav", emptySet()) ?: emptySet()
+    fun setFavs(ids: Collection<Long>, on: Boolean) {
+        val s = favs().toMutableSet()
+        ids.forEach { if (on) s.add(it.toString()) else s.remove(it.toString()) }
+        p.edit().putStringSet("fav", s).apply()
+    }
+
+    fun meta(id: Long): Pair<String, String>? {
+        val s = p.getString("meta_$id", null) ?: return null
+        val i = s.indexOf('\u0001')
+        return if (i < 0) null else s.substring(0, i) to s.substring(i + 1)
+    }
+    fun setMeta(id: Long, title: String, artist: String) { p.edit().putString("meta_$id", title + "\u0001" + artist).apply() }
+
+    fun pos(id: Long) = p.getLong("pos_$id", 0L)
+
+    // ---- video bookmarks ----
+    fun marks(id: Long): List<Long> = (p.getString("bm_$id", "") ?: "").split(",").filter { it.isNotEmpty() }.map { it.toLong() }.sorted()
+    fun addMark(id: Long, ms: Long) { p.edit().putString("bm_$id", (marks(id) + ms).distinct().sorted().joinToString(",")).apply() }
+    fun removeMark(id: Long, ms: Long) { p.edit().putString("bm_$id", marks(id).filter { it != ms }.joinToString(",")).apply() }
+
+    // ---- play counts and history (music) ----
+    fun count(id: Long) = p.getInt("pc_$id", 0)
+    fun history(): List<Long> = (p.getString("hist", "") ?: "").split(",").filter { it.isNotEmpty() }.map { it.toLong() }
+    fun played(id: Long) {
+        val h = ArrayList<Long>(history())
+        h.remove(id); h.add(0, id)
+        p.edit().putInt("pc_$id", count(id) + 1).putString("hist", h.take(150).joinToString(",")).apply()
+    }
+    fun clearHistory() {
+        val e = p.edit().remove("hist")
+        p.all.keys.filter { it.startsWith("pc_") }.forEach { e.remove(it) }
+        e.apply()
+    }
+}
+
+/** Which items are ticked in a list. `on` is true while selection mode is showing. */
+class Selection(val changed: () -> Unit) {
+    val ids = LinkedHashSet<Long>()
+    var on = false
+    fun has(id: Long) = ids.contains(id)
+    fun toggle(id: Long) { if (!ids.remove(id)) ids.add(id); if (ids.isEmpty()) on = false; changed() }
+    fun begin(id: Long) { on = true; ids.add(id); changed() }
+    fun start() { on = true; changed() }
+    fun all(list: List<Media>) { ids.clear(); list.forEach { ids.add(it.id) }; on = true; changed() }
+    fun clear() { ids.clear(); on = false; changed() }
+}
+
+/** Album art for songs. Uses the modern thumbnail API on Android 10+ and the old album-art URI before that. */
+object Art {
+    private val cache = object : LruCache<Long, Bitmap>(16 * 1024 * 1024) {
+        override fun sizeOf(key: Long, value: Bitmap) = value.byteCount
+    }
+    private val missing = HashSet<Long>()
+    private val pool = Executors.newFixedThreadPool(2)
+    private val main = Handler(Looper.getMainLooper())
+
+    fun placeholder(iv: ImageView, tint: Int) {
+        val pad = iv.context.dp(12)
+        iv.scaleType = ImageView.ScaleType.FIT_CENTER
+        iv.setPadding(pad, pad, pad, pad)
+        iv.setColorFilter(tint)
+        iv.setImageResource(R.drawable.ic_music)
+    }
+
+    private fun show(iv: ImageView, bmp: Bitmap) {
+        iv.setPadding(0, 0, 0, 0); iv.clearColorFilter(); iv.scaleType = ImageView.ScaleType.CENTER_CROP
+        iv.setImageBitmap(bmp)
+    }
+
+    fun load(c: Context, iv: ImageView, songId: Long, albumId: Long, ld: ImageLoader?, tint: Int, px: Int = 200) {
+        val key = if (px > 300) -songId else songId
+        iv.tag = key
+        val hit = cache.get(key)
+        if (hit != null) { show(iv, hit); return }
+        placeholder(iv, tint)
+        if (missing.contains(key)) return
+        if (Build.VERSION.SDK_INT >= 29) {
+            val app = c.applicationContext
+            pool.execute {
+                val bmp: Bitmap? = try { app.contentResolver.loadThumbnail(audioUri(songId), Size(px, px), null) } catch (e: Exception) { null }
+                main.post {
+                    if (bmp != null) {
+                        cache.put(key, bmp)
+                        if (iv.tag == key) show(iv, bmp)
+                    } else missing.add(key)
+                }
+            }
+        } else if (ld != null && albumId != 0L) {
+            iv.setPadding(0, 0, 0, 0); iv.clearColorFilter(); iv.scaleType = ImageView.ScaleType.CENTER_CROP
+            iv.load(artUri(albumId), ld)
+        }
+    }
+}
+
+const val RC_OP = 4242
+
+/**
+ * Base for every screen: applies the theme, handles storage permission, and offers the
+ * delete / restore / rename operations (which on Android 10+ need a system confirmation).
+ */
+abstract class BaseActivity : Activity() {
+    lateinit var pal: Pal
+    var quiet = false
+    private var stamp = ""
+    private var pendingOk: (() -> Unit)? = null
+    open val needNotif = false
+    open fun onReady() {}
+    open fun onResult(r: Int, res: Int, d: Intent?) {}
+
+    override fun onCreate(b: Bundle?) {
+        super.onCreate(b)
+        pal = Theme.pal(this)
+        stamp = Theme.stamp(this)
+        applyBars(pal)
+    }
+
+    override fun onResume() {
+        super.onResume()
+        if (Theme.stamp(this) != stamp) recreate()
+    }
+
+    override fun finish() {
+        super.finish()
+        when {
+            quiet -> overridePendingTransition(R.anim.fade_in, R.anim.fade_out)
+            Theme.anim(this) -> overridePendingTransition(R.anim.shift_in_left, R.anim.slide_out_right)
+            else -> overridePendingTransition(0, 0)
+        }
+    }
+
+    // ---- permissions ----
+    private fun mediaPerms(): Array<String> =
+        if (Build.VERSION.SDK_INT >= 33) arrayOf(Manifest.permission.READ_MEDIA_AUDIO, Manifest.permission.READ_MEDIA_IMAGES, Manifest.permission.READ_MEDIA_VIDEO)
+        else if (Build.VERSION.SDK_INT <= 28) arrayOf(Manifest.permission.READ_EXTERNAL_STORAGE, Manifest.permission.WRITE_EXTERNAL_STORAGE)
+        else arrayOf(Manifest.permission.READ_EXTERNAL_STORAGE)
+
+    fun hasMediaPerm() = mediaPerms().all { checkSelfPermission(it) == PackageManager.PERMISSION_GRANTED }
+
+    fun ensurePerms() {
+        if (hasMediaPerm()) {
+            onReady()
+            if (needNotif && Build.VERSION.SDK_INT >= 33 &&
+                checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
+            ) {
+                val sp = getSharedPreferences("jm", 0)
+                if (!sp.getBoolean("asked_notif", false)) {
+                    sp.edit().putBoolean("asked_notif", true).apply()
+                    requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), 8)
+                }
+            }
+        } else requestPermissions(mediaPerms(), 7)
+    }
+
+    override fun onRequestPermissionsResult(r: Int, p: Array<out String>, g: IntArray) {
+        if (r == 7) onReady()
+    }
+
+    // ---- system confirmation round trip ----
+    @Deprecated("Deprecated in Java")
+    override fun onActivityResult(r: Int, res: Int, d: Intent?) {
+        if (r == RC_OP) {
+            val ok = pendingOk; pendingOk = null
+            if (res == RESULT_OK) ok?.invoke()
+            return
+        }
+        super.onActivityResult(r, res, d)
+        onResult(r, res, d)
+    }
+
+    private fun launch(pi: PendingIntent?, onOk: () -> Unit) {
+        if (pi == null) return
+        pendingOk = onOk
+        try {
+            startIntentSenderForResult(pi.intentSender, RC_OP, null, 0, 0, 0)
+        } catch (e: Exception) {
+            pendingOk = null; toast("Couldn't complete that action")
+        }
+    }
+
+    /** Android 11+ moves to Trash (restorable). Older versions delete for good. */
+    val hasTrash get() = Build.VERSION.SDK_INT >= 30
+
+    fun trashItems(items: List<Media>, done: () -> Unit) {
+        if (items.isEmpty()) return
+        val uris = items.map { it.uri }
+        if (Build.VERSION.SDK_INT >= 30) launch(MediaStore.createTrashRequest(contentResolver, uris, true), done)
+        else legacyDelete(uris, done)
+    }
+
+    fun restoreItems(items: List<Media>, done: () -> Unit) {
+        if (items.isEmpty() || Build.VERSION.SDK_INT < 30) return
+        launch(MediaStore.createTrashRequest(contentResolver, items.map { it.uri }, false), done)
+    }
+
+    fun eraseItems(items: List<Media>, done: () -> Unit) {
+        if (items.isEmpty()) return
+        val uris = items.map { it.uri }
+        if (Build.VERSION.SDK_INT >= 30) launch(MediaStore.createDeleteRequest(contentResolver, uris), done)
+        else legacyDelete(uris, done)
+    }
+
+    private fun recoverable(e: SecurityException): PendingIntent? =
+        if (Build.VERSION.SDK_INT >= 29 && e is RecoverableSecurityException) e.userAction.actionIntent else null
+
+    private fun legacyDelete(uris: List<Uri>, done: () -> Unit) {
+        try {
+            uris.forEach { contentResolver.delete(it, null, null) }
+            done()
+        } catch (e: SecurityException) {
+            val ua = recoverable(e)
+            if (ua != null) launch(ua) { legacyDelete(uris, done) } else toast("Allow storage access in Settings to delete files")
+        }
+    }
+
+    /** Change fields of one item in the media database (rename etc). */
+    fun updateItem(m: Media, values: ContentValues, done: () -> Unit) {
+        fun doUpdate() {
+            try {
+                contentResolver.update(m.uri, values, null, null)
+                done()
+            } catch (e: SecurityException) {
+                val ua = recoverable(e)
+                if (ua != null) launch(ua) { doUpdate() } else toast("Couldn't change this file")
+            }
+        }
+        if (Build.VERSION.SDK_INT >= 30) launch(MediaStore.createWriteRequest(contentResolver, listOf(m.uri))) { doUpdate() } else doUpdate()
+    }
+
+    /** Renames many items to "prefix_001.ext", "prefix_002.ext"… with a single permission prompt. */
+    fun renameMany(items: List<Media>, prefix: String, done: (Int) -> Unit) {
+        fun go() {
+            var n = 0
+            items.forEachIndexed { i, m ->
+                val ext = if (m.name.contains('.')) "." + m.name.substringAfterLast('.') else ""
+                try {
+                    contentResolver.update(m.uri, ContentValues().apply { put(MediaStore.MediaColumns.DISPLAY_NAME, "%s_%03d%s".format(prefix, i + 1, ext)) }, null, null)
+                    n++
+                } catch (e: Exception) { }
+            }
+            done(n)
+        }
+        if (items.isEmpty()) return
+        if (Build.VERSION.SDK_INT >= 30) launch(MediaStore.createWriteRequest(contentResolver, items.map { it.uri })) { go() } else go()
+    }
+
+    fun renameItem(m: Media, newName: String, done: () -> Unit) {
+        val ext = if (m.name.contains('.')) "." + m.name.substringAfterLast('.') else ""
+        val full = if (newName.contains('.')) newName else newName + ext
+        val v = ContentValues().apply { put(MediaStore.MediaColumns.DISPLAY_NAME, full) }
+        updateItem(m, v, done)
+    }
+}
+
+fun copyToAlbum(c: Context, m: Media, album: String, kind: Int = K_IMAGE): Uri? {
+    if (Build.VERSION.SDK_INT < 29) { c.toast("Needs Android 10 or newer"); return null }
+    return try {
+        val v = ContentValues().apply {
+            put("_display_name", m.name); put("mime_type", c.contentResolver.getType(m.uri) ?: "image/jpeg")
+            put("relative_path", "Pictures/$album")
+        }
+        val out = c.contentResolver.insert(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, v) ?: return null
+        c.contentResolver.openInputStream(m.uri)?.use { i -> c.contentResolver.openOutputStream(out)?.use { o -> i.copyTo(o) } }
+        out
+    } catch (e: Exception) { null }
 }
 
 fun parseLrc(s: String): List<Pair<Long, String>> {
@@ -124,32 +402,209 @@ fun parseLrc(s: String): List<Pair<Long, String>> {
     return out.sortedBy { it.first }
 }
 
-fun Activity.askText(title: String, cb: (String) -> Unit) {
-    val e = EditText(this)
-    android.app.AlertDialog.Builder(this).setTitle(title).setView(e)
-        .setPositiveButton("OK") { _, _ -> val t = e.text.toString().trim(); if (t.isNotEmpty()) cb(t) }
-        .setNegativeButton("Cancel", null).show()
-}
+// ---------------------------------------------------------------------------------------------
+// List adapters
+// ---------------------------------------------------------------------------------------------
 
-fun Activity.trashRequest(uris: List<Uri>, trash: Boolean, code: Int) {
-    if (Build.VERSION.SDK_INT < 30) { Toast.makeText(this, "Needs Android 11 or newer", Toast.LENGTH_SHORT).show(); return }
-    startIntentSenderForResult(android.provider.MediaStore.createTrashRequest(contentResolver, uris, trash).intentSender, code, null, 0, 0, 0)
-}
+/** Rows for songs and videos: thumbnail, title, details, a "more" button and a tick when selecting. */
+class MediaRowAdapter(
+    val a: BaseActivity, var items: List<Media>, val kind: Int, val sel: Selection, val ld: ImageLoader,
+    val onMore: ((Media) -> Unit)?
+) : BaseAdapter() {
+    private val p = a.pal
+    private val st = Store(a)
 
-fun Activity.deleteRequest(uris: List<Uri>, code: Int) {
-    if (Build.VERSION.SDK_INT < 30) { Toast.makeText(this, "Needs Android 11 or newer", Toast.LENGTH_SHORT).show(); return }
-    startIntentSenderForResult(android.provider.MediaStore.createDeleteRequest(contentResolver, uris).intentSender, code, null, 0, 0, 0)
-}
+    private class H(
+        val row: LinearLayout, val frame: FrameLayout, val thumb: ImageView, val dur: TextView?, val prog: View?,
+        val t: TextView, val s: TextView, val more: ImageView, val chk: ImageView
+    ) { var wasSel = false; var id = -1L }
 
-fun copyToAlbum(c: Context, m: Media, album: String): Uri? {
-    if (Build.VERSION.SDK_INT < 29) { Toast.makeText(c, "Needs Android 10 or newer", Toast.LENGTH_SHORT).show(); return null }
-    return try {
-        val v = android.content.ContentValues().apply {
-            put("_display_name", m.name); put("mime_type", c.contentResolver.getType(m.uri) ?: "image/jpeg")
-            put("relative_path", "Pictures/$album")
+    override fun getCount() = items.size
+    override fun getItem(i: Int): Any = items[i]
+    override fun getItemId(i: Int) = items[i].id
+    override fun hasStableIds() = true
+
+    private fun build(): H {
+        val tw = if (kind == K_VIDEO) 112 else 54
+        val th = if (kind == K_VIDEO) 68 else 54
+        val thumb = ImageView(a).apply { scaleType = ImageView.ScaleType.CENTER_CROP; setBackgroundColor(p.surface2) }
+        val frame = FrameLayout(a).apply {
+            clipRound(a.dpf(12f))
+            addView(thumb, FrameLayout.LayoutParams(-1, -1))
         }
-        val out = c.contentResolver.insert(android.provider.MediaStore.Images.Media.EXTERNAL_CONTENT_URI, v) ?: return null
-        c.contentResolver.openInputStream(m.uri)?.use { i -> c.contentResolver.openOutputStream(out)?.use { o -> i.copyTo(o) } }
-        Toast.makeText(c, "Saved to $album", Toast.LENGTH_SHORT).show(); out
-    } catch (e: Exception) { Toast.makeText(c, "Copy failed", Toast.LENGTH_SHORT).show(); null }
+        var dur: TextView? = null
+        var prog: View? = null
+        if (kind == K_VIDEO) {
+            dur = a.tv("", 10.5f, Color.WHITE, 1, 1).apply {
+                background = shape(0x99000000.toInt(), a.dpf(6f)); setPadding(a.dp(5), a.dp(1), a.dp(5), a.dp(1))
+            }
+            frame.addView(dur, FrameLayout.LayoutParams(-2, -2, Gravity.END or Gravity.BOTTOM).apply { setMargins(0, 0, a.dp(5), a.dp(7)) })
+            prog = View(a).apply { setBackgroundColor(p.accent) }
+            frame.addView(prog, FrameLayout.LayoutParams(0, a.dp(3), Gravity.BOTTOM or Gravity.START))
+        }
+        val t = a.tv("", 15.5f, p.text, 1, 1)
+        val s = a.tv("", 12.5f, p.dim, 0, 1).apply { setPadding(0, a.dp(3), 0, 0) }
+        val col = LinearLayout(a).apply { orientation = LinearLayout.VERTICAL; addView(t); addView(s) }
+        val more = a.ibtn(R.drawable.ic_more, p.dim, p.ripple, "More options", 40, 8) {}
+        val chk = a.ico(R.drawable.ic_circle, p.dim, 26)
+        (chk.layoutParams as LinearLayout.LayoutParams).apply { marginEnd = a.dp(8); marginStart = a.dp(4) }
+        val row = LinearLayout(a).apply {
+            orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
+            setPadding(a.dp(16), a.dp(7), a.dp(8), a.dp(7))
+            addView(frame, LinearLayout.LayoutParams(a.dp(tw), a.dp(th)))
+            addView(col, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply { setMargins(a.dp(14), 0, a.dp(4), 0) })
+            addView(more); addView(chk)
+        }
+        return H(row, frame, thumb, dur, prog, t, s, more, chk)
+    }
+
+    override fun getView(i: Int, v: View?, g: ViewGroup): View {
+        val fresh = v == null
+        val h = (v?.tag as? H) ?: build().also { it.row.tag = it }
+        val m = items[i]
+        val isSel = sel.has(m.id)
+        h.t.text = m.label
+        if (kind == K_AUDIO) {
+            h.s.text = m.artist + "  ·  " + fmtDur(m.dur)
+            Art.load(a, h.thumb, m.id, m.albumId, ld, p.dim)
+        } else {
+            h.s.text = m.bucket + "  ·  " + fmtSize(m.size)
+            h.dur?.text = fmtDur(m.dur)
+            h.thumb.load(m.uri, ld)
+            val frac = if (m.dur > 0) st.pos(m.id).toFloat() / m.dur else 0f
+            h.prog?.let { pv ->
+                if (frac in 0.02f..0.96f) {
+                    pv.visibility = View.VISIBLE
+                    pv.layoutParams = (pv.layoutParams as FrameLayout.LayoutParams).apply { width = (a.dp(112) * frac).toInt() }
+                } else pv.visibility = View.GONE
+            }
+        }
+        h.more.setOnClickListener { onMore?.invoke(m) }
+        h.more.visibility = if (sel.on || onMore == null) View.GONE else View.VISIBLE
+        h.chk.visibility = if (sel.on) View.VISIBLE else View.GONE
+        h.chk.setImageResource(if (isSel) R.drawable.ic_check_circle else R.drawable.ic_circle)
+        h.chk.setColorFilter(if (isSel) p.accent else p.dim)
+        h.row.background = rbg(if (isSel) p.tint(0x26) else 0, 0f, p.ripple)
+        val target = if (isSel) 0.88f else 1f
+        if (!fresh && h.id == m.id && h.wasSel != isSel && Theme.anim(a)) {
+            h.frame.animate().scaleX(target).scaleY(target).setDuration(160).start()
+            if (isSel) h.chk.bounce()
+        } else {
+            h.frame.animate().cancel(); h.frame.scaleX = target; h.frame.scaleY = target
+        }
+        h.id = m.id; h.wasSel = isSel
+        if (fresh && Theme.anim(a)) {
+            h.row.alpha = 0f
+            h.row.animate().alpha(1f).setStartDelay((minOf(i, 8) * 25).toLong()).setDuration(220).start()
+        }
+        return h.row
+    }
+}
+
+/** Square photo cells with a tick circle while selecting and a small heart on favourites. */
+class PhotoAdapter(
+    val a: BaseActivity, var items: List<Media>, val sel: Selection, val ld: ImageLoader, val favs: () -> Set<String>
+) : BaseAdapter() {
+    private val p = a.pal
+
+    private class H(val cell: SquareFrame, val img: ImageView, val chk: ImageView, val heart: ImageView) { var wasSel = false; var id = -1L }
+
+    override fun getCount() = items.size
+    override fun getItem(i: Int): Any = items[i]
+    override fun getItemId(i: Int) = items[i].id
+    override fun hasStableIds() = true
+
+    private fun build(): H {
+        val img = ImageView(a).apply { scaleType = ImageView.ScaleType.CENTER_CROP; setBackgroundColor(p.surface2); clipRound(a.dpf(8f)) }
+        val chk = a.ico(R.drawable.ic_circle, Color.WHITE, 24)
+        val heart = a.ico(R.drawable.ic_heart, Color.WHITE, 16)
+        val cell = SquareFrame(a).apply {
+            addView(img, FrameLayout.LayoutParams(-1, -1))
+            addView(heart, FrameLayout.LayoutParams(a.dp(16), a.dp(16), Gravity.START or Gravity.BOTTOM).apply { setMargins(a.dp(7), 0, 0, a.dp(7)) })
+            addView(chk, FrameLayout.LayoutParams(a.dp(24), a.dp(24), Gravity.START or Gravity.TOP).apply { setMargins(a.dp(7), a.dp(7), 0, 0) })
+        }
+        return H(cell, img, chk, heart)
+    }
+
+    override fun getView(i: Int, v: View?, g: ViewGroup): View {
+        val fresh = v == null
+        val h = (v?.tag as? H) ?: build().also { it.cell.tag = it }
+        val m = items[i]
+        val isSel = sel.has(m.id)
+        h.img.load(m.uri, ld)
+        h.heart.visibility = if (favs().contains(m.id.toString())) View.VISIBLE else View.GONE
+        h.chk.visibility = if (sel.on) View.VISIBLE else View.GONE
+        h.chk.setImageResource(if (isSel) R.drawable.ic_check_circle else R.drawable.ic_circle)
+        h.chk.setColorFilter(if (isSel) p.accent else Color.WHITE)
+        h.cell.setBackgroundColor(if (isSel) p.tint(0x40) else 0)
+        val target = if (isSel) 0.84f else 1f
+        if (!fresh && h.id == m.id && h.wasSel != isSel && Theme.anim(a)) {
+            h.img.animate().scaleX(target).scaleY(target).setDuration(160).start()
+            if (isSel) h.chk.bounce()
+        } else {
+            h.img.animate().cancel(); h.img.scaleX = target; h.img.scaleY = target
+        }
+        h.id = m.id; h.wasSel = isSel
+        if (fresh && Theme.anim(a)) {
+            h.cell.alpha = 0f
+            h.cell.animate().alpha(1f).setStartDelay((minOf(i, 12) * 18).toLong()).setDuration(220).start()
+        }
+        return h.cell
+    }
+}
+
+/** Simple rows: albums, artists, folders, playlists. */
+class Row(val t: String, val s: String, val art: Uri? = null, val icon: Int = 0, val songId: Long = 0L, val albumId: Long = 0L)
+
+class RowAdapter(val a: BaseActivity, var rows: List<Row>, val ld: ImageLoader, val onMore: ((Int) -> Unit)? = null) : BaseAdapter() {
+    private val p = a.pal
+
+    private class H(val row: LinearLayout, val img: ImageView, val t: TextView, val s: TextView, val more: ImageView)
+
+    override fun getCount() = rows.size
+    override fun getItem(i: Int): Any = rows[i]
+    override fun getItemId(i: Int) = i.toLong()
+
+    private fun build(): H {
+        val img = ImageView(a).apply { scaleType = ImageView.ScaleType.CENTER_CROP; background = shape(p.surface2, a.dpf(14f)); clipRound(a.dpf(14f)) }
+        val t = a.tv("", 15.5f, p.text, 1, 1)
+        val s = a.tv("", 12.5f, p.dim, 0, 1).apply { setPadding(0, a.dp(3), 0, 0) }
+        val col = LinearLayout(a).apply { orientation = LinearLayout.VERTICAL; addView(t); addView(s) }
+        val more = a.ibtn(R.drawable.ic_more, p.dim, p.ripple, "More options", 40, 8) {}
+        val row = LinearLayout(a).apply {
+            orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
+            setPadding(a.dp(16), a.dp(7), a.dp(8), a.dp(7))
+            background = rbg(0, 0f, p.ripple)
+            addView(img, LinearLayout.LayoutParams(a.dp(54), a.dp(54)))
+            addView(col, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply { setMargins(a.dp(14), 0, a.dp(4), 0) })
+            addView(more)
+        }
+        return H(row, img, t, s, more)
+    }
+
+    override fun getView(i: Int, v: View?, g: ViewGroup): View {
+        val fresh = v == null
+        val h = (v?.tag as? H) ?: build().also { it.row.tag = it }
+        val r = rows[i]
+        h.t.text = r.t
+        h.s.text = r.s
+        h.s.visibility = if (r.s.isEmpty()) View.GONE else View.VISIBLE
+        h.more.visibility = if (onMore == null) View.GONE else View.VISIBLE
+        h.more.setOnClickListener { onMore?.invoke(i) }
+        when {
+            r.songId != 0L -> Art.load(a, h.img, r.songId, r.albumId, ld, p.dim)
+            r.art != null -> { h.img.setPadding(0, 0, 0, 0); h.img.clearColorFilter(); h.img.scaleType = ImageView.ScaleType.CENTER_CROP; h.img.load(r.art, ld) }
+            else -> {
+                val pad = a.dp(14)
+                h.img.tag = null
+                h.img.setPadding(pad, pad, pad, pad); h.img.scaleType = ImageView.ScaleType.FIT_CENTER
+                h.img.setColorFilter(p.accent); h.img.setImageResource(if (r.icon != 0) r.icon else R.drawable.ic_folder)
+            }
+        }
+        if (fresh && Theme.anim(a)) {
+            h.row.alpha = 0f
+            h.row.animate().alpha(1f).setStartDelay((minOf(i, 8) * 25).toLong()).setDuration(220).start()
+        }
+        return h.row
+    }
 }
