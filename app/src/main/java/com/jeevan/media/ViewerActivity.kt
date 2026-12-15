@@ -4,6 +4,7 @@ import android.annotation.SuppressLint
 import android.content.Intent
 import android.graphics.Color
 import android.graphics.drawable.GradientDrawable
+import android.os.Build
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
@@ -246,7 +247,7 @@ class ViewerActivity : BaseActivity() {
             if (cam.isNotEmpty()) sb.append("\nCamera: $cam")
             val fn = ex.getAttributeDouble(android.media.ExifInterface.TAG_F_NUMBER, 0.0)
             val et = ex.getAttributeDouble(android.media.ExifInterface.TAG_EXPOSURE_TIME, 0.0)
-            val iso = ex.getAttributeInt(android.media.ExifInterface.TAG_PHOTOGRAPHIC_SENSITIVITY, 0)
+            val iso = ex.getAttributeInt("ISOSpeedRatings", 0)
             val fl = ex.getAttributeDouble(android.media.ExifInterface.TAG_FOCAL_LENGTH, 0.0)
             val parts = ArrayList<String>()
             if (fn > 0) parts.add("f/" + "%.1f".format(fn))
