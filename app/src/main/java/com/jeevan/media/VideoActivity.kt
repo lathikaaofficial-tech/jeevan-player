@@ -9,9 +9,17 @@ class VideoActivity : SectionActivity() {
     override val kind = K_VIDEO
     override val emptyMsg = "No videos found on this phone"
 
+    private fun favAct(items: List<Media>): Act {
+        val f = store.videoFavs()
+        val allFav = items.isNotEmpty() && items.all { f.contains(it.id.toString()) }
+        return Act(if (allFav) R.drawable.ic_heart else R.drawable.ic_heart_o, if (allFav) "Remove from favorites" else "Add to favorites") {
+            store.setVideoFavs(items.map { it.id }, !allFav); sel.clear(); toast(if (allFav) "Removed from favorites" else "Added to favorites"); render()
+        }
+    }
+
     override fun render() {
         if (!loaded) return
-        val names = ArrayList<String>(listOf("All videos", "Folders"))
+        val names = ArrayList<String>(listOf("All videos", "Folders", "Favorites"))
         if (hasTrash) names.add("Trash")
         if (tabs != names) applyTabs(names)
         if (drill != null) {
@@ -30,6 +38,12 @@ class VideoActivity : SectionActivity() {
                 refreshSubtitle("${fs.size} folders")
                 val rows = fs.map { n -> Row(n, "${all.count { it.bucket == n }} videos", icon = R.drawable.ic_folder) }
                 showRows(rows, "folders$query", { i -> drill = fs[i]; render() })
+            }
+            "Favorites" -> {
+                val f = store.videoFavs()
+                val l = all.filter { f.contains(it.id.toString()) && matches(it) }
+                refreshSubtitle("${l.size} favorite videos")
+                showMedia(l, "vfav$query${l.size}", ::videoMore)
             }
             else -> {
                 val l = trash.filter { matches(it) }
@@ -53,6 +67,14 @@ class VideoActivity : SectionActivity() {
             .putStringArrayListExtra("names", ArrayList(items.map { it.name })))
     }
 
+    private fun fx(m: Media) {
+        open(Intent(this, VideoFxActivity::class.java).putExtra("uri", m.uri.toString()).putExtra("name", m.name))
+    }
+
+    private fun frames(m: Media) {
+        open(Intent(this, FramesActivity::class.java).putExtra("uri", m.uri.toString()).putExtra("name", m.name).putExtra("id", m.id))
+    }
+
     private fun toolsSheet(items: List<Media>) {
         val a = ArrayList<Act>()
         a.add(Act(R.drawable.ic_tune, "Compress / convert") { tools("compress", items) })
@@ -61,7 +83,11 @@ class VideoActivity : SectionActivity() {
         if (items.size >= 2) a.add(Act(R.drawable.ic_queue, "Merge into one video") {
             tools("merge", sel.ids.mapNotNull { id -> items.find { it.id == id } }.ifEmpty { items })
         })
-        if (items.size == 1) a.add(Act(R.drawable.ic_slideshow, "Create GIF") { tools("gif", items) })
+        if (items.size == 1) {
+            a.add(Act(R.drawable.ic_slideshow, "Create GIF") { tools("gif", items) })
+            a.add(Act(R.drawable.ic_tune, "Rotate, flip, speed, colour") { fx(items[0]) })
+            a.add(Act(R.drawable.ic_slideshow, "Frames, stills, PDF, collage") { frames(items[0]) })
+        }
         sheet("Video tools", if (items.size == 1) items[0].label else "${items.size} videos", a)
     }
 
@@ -70,6 +96,9 @@ class VideoActivity : SectionActivity() {
             Act(R.drawable.ic_play, "Play") { openItem(m, shown.indexOf(m).coerceAtLeast(0), shown) },
             Act(R.drawable.ic_content_cut, "Trim video") { trim(m) },
             Act(R.drawable.ic_tune, "Compress, audio, GIF…") { toolsSheet(listOf(m)) },
+            Act(R.drawable.ic_tune, "Effects: rotate, flip, speed, colour") { fx(m) },
+            Act(R.drawable.ic_slideshow, "Frames, stills, PDF, collage") { frames(m) },
+            favAct(listOf(m)),
             Act(R.drawable.ic_rename, "Rename") { renameDialog(m) },
             Act(R.drawable.ic_share, "Share") { shareMedia(listOf(m), K_VIDEO) },
             Act(R.drawable.ic_delete, "Delete", true) { deleteItems(listOf(m)) }
@@ -83,6 +112,7 @@ class VideoActivity : SectionActivity() {
             a.add(Act(R.drawable.ic_rename, "Rename") { renameDialog(items[0]) })
         }
         a.add(Act(R.drawable.ic_tune, "Video tools") { toolsSheet(items) })
+        a.add(favAct(items))
         a.add(Act(R.drawable.ic_share, "Share") { shareMedia(items, K_VIDEO) })
         a.add(Act(R.drawable.ic_delete, "Delete", true) { deleteItems(items) })
         return a

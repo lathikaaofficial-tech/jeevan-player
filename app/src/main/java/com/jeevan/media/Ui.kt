@@ -31,6 +31,7 @@ import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
 import android.widget.Toast
+import coil.load
 
 const val RED = 0xFFEF4444.toInt()
 
@@ -235,15 +236,68 @@ fun Activity.message(title: String, msg: String) {
 }
 
 fun Activity.confirm(title: String, msg: String, ok: String, danger: Boolean = false, run: () -> Unit) {
+    premiumDialog(title, msg, ok, danger, emptyList(), run)
+}
+
+/** Premium delete confirmation with a preview of what will go. permanent = true when there is no trash to restore from. */
+fun Activity.confirmDelete(items: List<Media>, permanent: Boolean, run: () -> Unit) {
+    if (items.isEmpty()) return
+    val n = items.size
+    val u = items[0].uri.toString()
+    val noun = when { u.contains("/audio/") -> "song"; u.contains("/video/") -> "video"; else -> "photo" }
+    val what = if (n == 1) "this $noun" else "$n ${noun}s"
+    if (permanent) premiumDialog("Delete $what forever?", "This removes ${if (n == 1) "it" else "them"} from your phone. This can't be undone.", "Delete forever", true, items, run)
+    else premiumDialog("Move $what to trash?", "You can restore ${if (n == 1) "it" else "them"} from Trash for 30 days.", "Move to trash", true, items, run)
+}
+
+private fun Activity.premiumDialog(title: String, msg: String, ok: String, danger: Boolean, preview: List<Media>, run: () -> Unit) {
     val p = Theme.pal(this)
     val d = Dialog(this, R.style.Card)
-    val box = cardBox(p)
-    box.addView(tv(title, 19f, p.text, 2, 2))
-    box.addView(tv(msg, 14.5f, p.dim).apply { setPadding(0, dp(10), 0, dp(18)); setLineSpacing(0f, 1.15f) })
-    val row = LinearLayout(this).apply { gravity = Gravity.END }
-    row.addView(textBtn("Cancel", p.dim, p.ripple) { d.dismiss() })
-    row.addView(textBtn(ok, if (danger) RED else p.accent, p.ripple) { d.dismiss(); run() })
-    box.addView(row)
+    val box = cardBox(p).apply { gravity = Gravity.CENTER_HORIZONTAL; setPadding(dp(24), dp(26), dp(24), dp(16)) }
+    val accent = if (danger) RED else p.accent
+    // glowing icon bubble
+    val bubble = FrameLayout(this).apply {
+        background = android.graphics.drawable.GradientDrawable().apply {
+            shape = android.graphics.drawable.GradientDrawable.OVAL
+            setColor(Color.argb(0x2A, Color.red(accent), Color.green(accent), Color.blue(accent)))
+        }
+        addView(ico(if (danger) R.drawable.ic_delete else R.drawable.ic_info, accent, 30), FrameLayout.LayoutParams(dp(30), dp(30), Gravity.CENTER))
+    }
+    box.addView(bubble, LinearLayout.LayoutParams(dp(72), dp(72)))
+    box.addView(tv(title, 20f, p.text, 2, 2).apply { gravity = Gravity.CENTER; setPadding(0, dp(16), 0, 0) })
+    box.addView(tv(msg, 14.5f, p.dim).apply { gravity = Gravity.CENTER; setPadding(dp(4), dp(8), dp(4), dp(4)); setLineSpacing(0f, 1.15f) })
+    if (preview.isNotEmpty()) {
+        val ld = loader(this)
+        val strip = LinearLayout(this).apply { gravity = Gravity.CENTER; setPadding(0, dp(14), 0, dp(4)) }
+        val show = preview.take(4)
+        for (m in show) {
+            val iv = ImageView(this).apply { scaleType = ImageView.ScaleType.CENTER_CROP; setBackgroundColor(p.surface2); clipRound(dpf(12f)) }
+            if (m.uri.toString().contains("/audio/")) Art.load(this@premiumDialog, iv, m.id, m.albumId, ld, p.dim) else iv.load(m.uri, ld)
+            strip.addView(iv, LinearLayout.LayoutParams(dp(54), dp(54)).apply { setMargins(dp(4), 0, dp(4), 0) })
+        }
+        if (preview.size > show.size) {
+            strip.addView(tv("+${preview.size - show.size}", 15f, p.dim, 1).apply {
+                gravity = Gravity.CENTER; background = shape(p.surface2, dpf(12f))
+            }, LinearLayout.LayoutParams(dp(54), dp(54)).apply { setMargins(dp(4), 0, dp(4), 0) })
+        }
+        box.addView(strip)
+    }
+    val primary = TextView(this).apply {
+        text = ok; setTextColor(Color.WHITE); textSize = 16f; typeface = Typeface.DEFAULT_BOLD; gravity = Gravity.CENTER
+        background = android.graphics.drawable.GradientDrawable(
+            android.graphics.drawable.GradientDrawable.Orientation.LEFT_RIGHT,
+            intArrayOf(accent, Color.argb(255, (Color.red(accent) * 0.8f).toInt(), (Color.green(accent) * 0.8f).toInt(), (Color.blue(accent) * 0.8f).toInt()))
+        ).apply { cornerRadius = dpf(26f) }
+        isClickable = true; elevation = dpf(4f)
+        setOnClickListener { d.dismiss(); run() }
+    }
+    box.addView(primary, LinearLayout.LayoutParams(-1, dp(52)).apply { topMargin = dp(18) })
+    val cancel = TextView(this).apply {
+        text = "Cancel"; setTextColor(p.dim); textSize = 15f; gravity = Gravity.CENTER
+        background = rbg(0, dpf(26f), p.ripple); isClickable = true
+        setOnClickListener { d.dismiss() }
+    }
+    box.addView(cancel, LinearLayout.LayoutParams(-1, dp(46)).apply { topMargin = dp(6) })
     showCard(d, box)
 }
 
@@ -286,6 +340,16 @@ fun Activity.askText(title: String, hint: String = "", initial: String = "", ok:
 
 fun Activity.shareMedia(items: List<Media>, kind: Int) {
     if (items.isEmpty()) return
+    sheet("Share", if (items.size == 1) items[0].label else "${items.size} items", listOf(
+        Act(R.drawable.ic_share, "Share with other apps") { shareViaApps(items, kind) },
+        Act(R.drawable.ic_share, "Wi-Fi share (no internet)") {
+            Shared.list = items
+            open(Intent(this, ShareActivity::class.java).putExtra("send", true))
+        }
+    ))
+}
+
+fun Activity.shareViaApps(items: List<Media>, kind: Int) {
     val mime = when (kind) { K_AUDIO -> "audio/*"; K_VIDEO -> "video/*"; else -> "image/*" }
     val i = if (items.size == 1) Intent(Intent.ACTION_SEND).putExtra(Intent.EXTRA_STREAM, items[0].uri)
     else Intent(Intent.ACTION_SEND_MULTIPLE).putParcelableArrayListExtra(Intent.EXTRA_STREAM, ArrayList(items.map { it.uri }))

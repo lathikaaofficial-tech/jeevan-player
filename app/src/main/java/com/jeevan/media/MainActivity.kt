@@ -1,5 +1,6 @@
 package com.jeevan.media
 
+import android.app.Dialog
 import android.content.ComponentName
 import android.content.Intent
 import android.os.Bundle
@@ -42,7 +43,7 @@ class MainActivity : SectionActivity() {
     // ---------- rendering ----------
     override fun render() {
         if (!loaded) return
-        val names = ArrayList<String>(listOf("Songs", "Albums", "Artists", "Folders", "Playlists"))
+        val names = ArrayList<String>(listOf("Songs", "Albums", "Artists", "Folders", "Playlists", "Favorites"))
         if (hasTrash) names.add("Trash")
         if (tabs != names) applyTabs(names)
         val name = tabs[tab]
@@ -99,6 +100,12 @@ class MainActivity : SectionActivity() {
                     }
                 }, { i -> if (i > k) playlistMenu(pls[i - k - 1]) })
             }
+            "Favorites" -> {
+                val f = store.songFavs()
+                val l = all.filter { f.contains(it.id.toString()) && matches(it) }
+                refreshSubtitle("${l.size} favorite songs")
+                showMedia(l, "sfav$query${l.size}", ::songMore)
+            }
             else -> {
                 val l = trash.filter { matches(it) }
                 refreshSubtitle("${l.size} in trash")
@@ -132,13 +139,7 @@ class MainActivity : SectionActivity() {
     override fun openItem(m: Media, index: Int, items: List<Media>) { playList(items, index) }
 
     private fun playList(items: List<Media>, index: Int) {
-        val mi = items.map {
-            MediaItem.Builder().setMediaId(it.id.toString()).setUri(it.uri)
-                .setMediaMetadata(
-                    MediaMetadata.Builder().setTitle(it.label).setArtist(it.artist).setAlbumTitle(it.album)
-                        .setArtworkUri(artUri(it.albumId)).build()
-                ).build()
-        }
+        val mi = items.map { mediaItemOf(it, this) }
         ctl?.run { setMediaItems(mi, index, 0); prepare(); play() } ?: toast("Player is starting, try again")
     }
 
@@ -146,7 +147,9 @@ class MainActivity : SectionActivity() {
     private fun songMore(m: Media) {
         sheet(m.label, m.artist, listOf(
             Act(R.drawable.ic_playlist_add, "Add to playlist") { addToPlaylist(listOf(m)) },
-            Act(R.drawable.ic_edit, "Edit song info") { editInfo(m) },
+            favAct(listOf(m)),
+            Act(R.drawable.ic_edit, "Edit song (cover, name, artist, album)") { editInfo(m) },
+            Act(R.drawable.ic_music, "Remove vocals or music") { vocal(m) },
             Act(R.drawable.ic_rename, "Rename file") { renameDialog(m) },
             Act(R.drawable.ic_share, "Share") { shareMedia(listOf(m), K_AUDIO) },
             Act(R.drawable.ic_delete, "Delete", true) { deleteItems(listOf(m)) }
@@ -156,6 +159,7 @@ class MainActivity : SectionActivity() {
     override fun selectionActions(items: List<Media>): List<Act> {
         val a = ArrayList<Act>()
         a.add(Act(R.drawable.ic_playlist_add, "Add to playlist") { addToPlaylist(items) })
+        a.add(favAct(items))
         if (items.size == 1) a.add(Act(R.drawable.ic_edit, "Edit") { editInfo(items[0]) })
         a.add(Act(R.drawable.ic_share, "Share") { shareMedia(items, K_AUDIO) })
         if (drill != null && drillType == 3) a.add(Act(R.drawable.ic_close, "Remove from playlist") {
@@ -165,11 +169,117 @@ class MainActivity : SectionActivity() {
         return a
     }
 
-    private fun editInfo(m: Media) {
-        form("Edit song info", listOf("Title" to m.title, "Artist" to m.artist)) { v ->
-            store.setMeta(m.id, v[0].ifEmpty { m.title }, v[1].ifEmpty { m.artist })
-            sel.clear(); toast("Saved"); reload()
+    private fun vocal(m: Media) {
+        open(Intent(this, VocalActivity::class.java).putExtra("uri", m.uri.toString()).putExtra("name", m.label))
+    }
+
+    private fun favAct(items: List<Media>): Act {
+        val f = store.songFavs()
+        val allFav = items.isNotEmpty() && items.all { f.contains(it.id.toString()) }
+        return Act(if (allFav) R.drawable.ic_heart else R.drawable.ic_heart_o, if (allFav) "Remove from favorites" else "Add to favorites") {
+            store.setSongFavs(items.map { it.id }, !allFav); sel.clear(); toast(if (allFav) "Removed from favorites" else "Added to favorites"); render()
         }
+    }
+
+    // ---- edit song: cover, title, artist, album ----
+    private var coverView: ImageView? = null
+    private var pendingCover: android.graphics.Bitmap? = null
+    private var dropCover = false
+
+    private fun decodeCover(uri: android.net.Uri): android.graphics.Bitmap? {
+        return try {
+            val o = android.graphics.BitmapFactory.Options().apply { inJustDecodeBounds = true }
+            contentResolver.openInputStream(uri)?.use { android.graphics.BitmapFactory.decodeStream(it, null, o) }
+            var ss = 1
+            while (o.outWidth / ss > 1400 || o.outHeight / ss > 1400) ss *= 2
+            val bmp = contentResolver.openInputStream(uri)?.use {
+                android.graphics.BitmapFactory.decodeStream(it, null, android.graphics.BitmapFactory.Options().apply { inSampleSize = ss })
+            } ?: return null
+            val side = minOf(bmp.width, bmp.height)
+            val sq = android.graphics.Bitmap.createBitmap(bmp, (bmp.width - side) / 2, (bmp.height - side) / 2, side, side)
+            android.graphics.Bitmap.createScaledBitmap(sq, 640, 640, true)
+        } catch (e: Exception) { null }
+    }
+
+    private fun setCover(iv: ImageView, bmp: android.graphics.Bitmap) {
+        iv.setPadding(0, 0, 0, 0); iv.clearColorFilter(); iv.scaleType = ImageView.ScaleType.CENTER_CROP; iv.setImageBitmap(bmp)
+    }
+
+    override fun onResult(r: Int, res: Int, d: Intent?) {
+        if (r == 21 && res == RESULT_OK) {
+            val u = d?.data ?: return
+            val bmp = decodeCover(u)
+            if (bmp == null) { toast("Couldn't read that picture"); return }
+            pendingCover = bmp; dropCover = false
+            coverView?.let { setCover(it, bmp) }
+        }
+    }
+
+    private fun editInfo(m: Media) {
+        val p = pal
+        pendingCover = null; dropCover = false
+        val d = Dialog(this, R.style.Card)
+        val cover = ImageView(this).apply {
+            scaleType = ImageView.ScaleType.CENTER_CROP; background = shape(p.surface2, dpf(24f)); clipRound(dpf(24f))
+            isClickable = true
+            setOnClickListener {
+                startActivityForResult(Intent(Intent.ACTION_GET_CONTENT).setType("image/*").addCategory(Intent.CATEGORY_OPENABLE), 21)
+            }
+        }
+        coverView = cover
+        Art.load(this, cover, m.id, m.albumId, ld, p.dim, 400)
+        fun field(hint: String, value: String) = android.widget.EditText(this).apply {
+            setText(value); this.hint = hint; setTextColor(p.text); setHintTextColor(p.dim); textSize = 16f
+            isSingleLine = true; setSelectAllOnFocus(true)
+            background = shape(p.surface2, dpf(14f)); setPadding(dp(16), dp(12), dp(16), dp(12))
+        }
+        val fTitle = field("Title", m.title)
+        val fArtist = field("Singer / artist", m.artist)
+        val fAlbum = field("Album", m.album)
+        val col = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            addView(tv("Edit song", 19f, p.text, 2, 1))
+            addView(cover, LinearLayout.LayoutParams(dp(132), dp(132)).apply { gravity = Gravity.CENTER_HORIZONTAL; topMargin = dp(14) })
+            addView(LinearLayout(this@MainActivity).apply {
+                gravity = Gravity.CENTER
+                addView(textBtn("Change cover", p.accent, p.ripple) {
+                    startActivityForResult(Intent(Intent.ACTION_GET_CONTENT).setType("image/*").addCategory(Intent.CATEGORY_OPENABLE), 21)
+                })
+                addView(textBtn("Remove", p.dim, p.ripple) {
+                    pendingCover = null; dropCover = true
+                    cover.setColorFilter(p.dim); Art.placeholder(cover, p.dim)
+                })
+            })
+            for (f in listOf(fTitle, fArtist, fAlbum)) addView(f, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(10) })
+        }
+        val box = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL; background = card(p.surface, dpf(26f), p); setPadding(dp(24), dp(22), dp(24), dp(14))
+            addView(android.widget.ScrollView(this@MainActivity).apply { isVerticalScrollBarEnabled = false; addView(col) },
+                LinearLayout.LayoutParams(-1, 0, 1f))
+            addView(LinearLayout(this@MainActivity).apply {
+                gravity = Gravity.END; setPadding(0, dp(14), 0, 0)
+                addView(textBtn("Cancel", p.dim, p.ripple) { coverView = null; d.dismiss() })
+                addView(textBtn("Save", p.accent, p.ripple) {
+                    store.setMeta(m.id, fTitle.text.toString().trim().ifEmpty { m.title }, fArtist.text.toString().trim().ifEmpty { m.artist },
+                        fAlbum.text.toString().trim().ifEmpty { m.album })
+                    val cf = customArt(this@MainActivity, m.id)
+                    val pc = pendingCover
+                    if (pc != null) {
+                        try {
+                            cf.parentFile?.mkdirs()
+                            cf.outputStream().use { pc.compress(android.graphics.Bitmap.CompressFormat.JPEG, 90, it) }
+                        } catch (e: Exception) { toast("Couldn't save the cover") }
+                    } else if (dropCover) cf.delete()
+                    Art.forget(m.id)
+                    coverView = null; d.dismiss()
+                    sel.clear(); toast("Saved"); reload()
+                })
+            })
+        }
+        d.setContentView(box)
+        d.window?.setLayout(minOf(resources.displayMetrics.widthPixels - dp(40), dp(380)), (resources.displayMetrics.heightPixels * 0.82f).toInt())
+        d.window?.setSoftInputMode(android.view.WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE)
+        d.show()
     }
 
     private fun newPlaylist(then: List<Media>?) {

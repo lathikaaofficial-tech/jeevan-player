@@ -182,7 +182,6 @@ class DuplicatesActivity : BaseActivity() {
                 show()
             }
         }
-        if (hasTrash) confirm("Delete ${c.size} photos?", "They go to the Trash, where you can restore them for 30 days.", "Move to trash", true) { run() }
-        else confirm("Delete ${c.size} photos?", "This removes the files from your phone for good.", "Delete", true) { run() }
+        confirmDelete(c, !hasTrash) { run() }
     }
 }

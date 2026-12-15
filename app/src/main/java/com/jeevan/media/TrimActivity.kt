@@ -23,6 +23,13 @@ import android.widget.ProgressBar
 import android.widget.SeekBar
 import android.widget.TextView
 import androidx.media3.common.MediaItem
+import androidx.media3.common.MimeTypes
+import androidx.media3.transformer.Composition
+import androidx.media3.transformer.EditedMediaItem
+import androidx.media3.transformer.ExportException
+import androidx.media3.transformer.ExportResult
+import androidx.media3.transformer.Transformer
+import java.io.File
 import androidx.media3.common.Player
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.ui.PlayerView
@@ -45,12 +52,19 @@ class TrimActivity : BaseActivity() {
     private var endMs = 0L
     private var running = true
     private var name = "video"
+    private var audioMode = false
+    private var artist = ""
+    private var album = ""
+    private var transformer: Transformer? = null
 
     override fun onCreate(b: Bundle?) {
         super.onCreate(b)
         val p = pal
         uri = Uri.parse(intent.getStringExtra("uri") ?: "")
-        name = (intent.getStringExtra("name") ?: "video").substringBeforeLast('.')
+        audioMode = intent.getBooleanExtra("audio", false)
+        artist = intent.getStringExtra("artist") ?: ""
+        album = intent.getStringExtra("album") ?: ""
+        name = (intent.getStringExtra("name") ?: if (audioMode) "song" else "video").let { if (audioMode) it else it.substringBeforeLast('.') }
         player = ExoPlayer.Builder(this).build()
         player.setMediaItem(MediaItem.fromUri(uri)); player.prepare()
         val pv = PlayerView(this).apply { useController = false; this.player = this@TrimActivity.player; setBackgroundColor(Color.BLACK) }
@@ -84,7 +98,7 @@ class TrimActivity : BaseActivity() {
         val top = LinearLayout(this).apply {
             gravity = Gravity.CENTER_VERTICAL; setPadding(dp(8), dp(4), dp(14), dp(4))
             addView(ibtn(R.drawable.ic_close, p.text, p.ripple, "Cancel") { finish() })
-            addView(tv("Trim video", 18f, p.text, 2), LinearLayout.LayoutParams(0, -2, 1f).apply { marginStart = dp(8) })
+            addView(tv(if (audioMode) "Trim song" else "Trim video", 18f, p.text, 2), LinearLayout.LayoutParams(0, -2, 1f).apply { marginStart = dp(8) })
             addView(textBtn("Save", p.onAccent, p.ripple, p.accent) { save() })
         }
         fun row(label: String, t: TextView, bar: SeekBar) = LinearLayout(this).apply {
@@ -98,14 +112,14 @@ class TrimActivity : BaseActivity() {
             addView(row("Start", startT, startBar)); addView(row("End", endT, endBar))
             addView(lenT, LinearLayout.LayoutParams(-2, -2).apply { topMargin = dp(8); gravity = Gravity.CENTER_HORIZONTAL })
             addView(playBtn, LinearLayout.LayoutParams(dp(56), dp(56)).apply { topMargin = dp(12); gravity = Gravity.CENTER_HORIZONTAL })
-            addView(tv("Cuts snap to the nearest keyframe, so the clip may start a moment earlier.", 12f, p.dim).apply { gravity = Gravity.CENTER; setPadding(0, dp(12), 0, 0) })
+            addView(tv(if (audioMode) "Saves the part you chose as a new song (.m4a) in Music/JeevanMedia. The original stays as it is." else "Cuts snap to the nearest keyframe, so the clip may start a moment earlier.", 12f, p.dim).apply { gravity = Gravity.CENTER; setPadding(0, dp(12), 0, 0) })
         }
         busy = FrameLayout(this).apply {
             setBackgroundColor(0xCC000000.toInt()); visibility = View.GONE; isClickable = true
             addView(LinearLayout(this@TrimActivity).apply {
                 orientation = LinearLayout.VERTICAL; gravity = Gravity.CENTER
                 addView(ProgressBar(this@TrimActivity).apply { indeterminateTintList = android.content.res.ColorStateList.valueOf(Color.WHITE) })
-                addView(tv("Saving clip…", 15f, Color.WHITE, 1).apply { setPadding(0, dp(12), 0, 0) })
+                addView(tv(if (audioMode) "Saving new song…" else "Saving clip…", 15f, Color.WHITE, 1).apply { setPadding(0, dp(12), 0, 0) })
             }, FrameLayout.LayoutParams(-2, -2, Gravity.CENTER))
         }
         val col = LinearLayout(this).apply {
@@ -144,8 +158,63 @@ class TrimActivity : BaseActivity() {
         h.postDelayed({ tick() }, 100)
     }
 
+    private fun saveAudio() {
+        player.pause()
+        busy.visibility = View.VISIBLE
+        val item = MediaItem.Builder().setUri(uri).setClippingConfiguration(
+            MediaItem.ClippingConfiguration.Builder().setStartPositionMs(startMs).setEndPositionMs(endMs).build()
+        ).build()
+        val edited = EditedMediaItem.Builder(item).setRemoveVideo(true).build()
+        val out = File(cacheDir, "trim_${System.currentTimeMillis()}.m4a")
+        val app = applicationContext
+        val t = Transformer.Builder(this).setAudioMimeType(MimeTypes.AUDIO_AAC).addListener(object : Transformer.Listener {
+            override fun onCompleted(composition: Composition, exportResult: ExportResult) {
+                Thread {
+                    val ok = saveSong(app, out)
+                    out.delete()
+                    runOnUiThread {
+                        busy.visibility = View.GONE
+                        if (ok) { toast("Saved as a new song in Music/JeevanMedia"); finish() } else toast("Couldn't save the new song")
+                    }
+                }.start()
+            }
+            override fun onError(composition: Composition, exportResult: ExportResult, exportException: ExportException) {
+                out.delete()
+                runOnUiThread { busy.visibility = View.GONE; toast("Couldn't trim this song") }
+            }
+        }).build()
+        transformer = t
+        t.start(edited, out.absolutePath)
+    }
+
+    /** Adds the trimmed file to the music library and remembers its title, singer and album. */
+    private fun saveSong(c: Context, file: File): Boolean {
+        if (Build.VERSION.SDK_INT < 29 || !file.exists()) return false
+        val title = "$name (trimmed)"
+        val v = ContentValues().apply {
+            put(MediaStore.MediaColumns.DISPLAY_NAME, "${name}_trim_${System.currentTimeMillis()}.m4a")
+            put(MediaStore.MediaColumns.MIME_TYPE, "audio/mp4")
+            put(MediaStore.MediaColumns.RELATIVE_PATH, "Music/JeevanMedia")
+            put(MediaStore.MediaColumns.IS_PENDING, 1)
+            put(MediaStore.Audio.Media.TITLE, title)
+            if (artist.isNotBlank()) put(MediaStore.Audio.Media.ARTIST, artist)
+            if (album.isNotBlank()) put(MediaStore.Audio.Media.ALBUM, album)
+        }
+        val u = c.contentResolver.insert(MediaStore.Audio.Media.EXTERNAL_CONTENT_URI, v) ?: return false
+        return try {
+            c.contentResolver.openOutputStream(u)?.use { os -> file.inputStream().use { it.copyTo(os) } } ?: throw IllegalStateException()
+            c.contentResolver.update(u, ContentValues().apply { put(MediaStore.MediaColumns.IS_PENDING, 0) }, null, null)
+            try { Store(c).setMeta(android.content.ContentUris.parseId(u), title, artist.ifBlank { "Unknown artist" }, album) } catch (e: Exception) { }
+            true
+        } catch (e: Exception) {
+            try { c.contentResolver.delete(u, null, null) } catch (x: Exception) { }
+            false
+        }
+    }
+
     private fun save() {
         if (dur == 0L) return
+        if (audioMode) { saveAudio(); return }
         if (Build.VERSION.SDK_INT < 29) { toast("Trimming needs Android 10 or newer"); return }
         player.pause()
         busy.visibility = View.VISIBLE
@@ -162,6 +231,7 @@ class TrimActivity : BaseActivity() {
 
     override fun onDestroy() {
         running = false; h.removeCallbacksAndMessages(null)
+        transformer?.cancel()
         if (::player.isInitialized) player.release()
         super.onDestroy()
     }

@@ -17,10 +17,13 @@ import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.session.MediaSession
 import androidx.media3.session.MediaSessionService
 
-fun mediaItemOf(m: Media): MediaItem = MediaItem.Builder().setMediaId(m.id.toString()).setUri(m.uri)
-    .setMediaMetadata(
-        MediaMetadata.Builder().setTitle(m.label).setArtist(m.artist).setAlbumTitle(m.album).setArtworkUri(artUri(m.albumId)).build()
-    ).build()
+fun mediaItemOf(m: Media, c: android.content.Context? = null): MediaItem {
+    val md = MediaMetadata.Builder().setTitle(m.label).setArtist(m.artist).setAlbumTitle(m.album).setArtworkUri(artUri(m.albumId))
+    // A cover chosen by the user wins over the one stored in the file.
+    val cf = c?.let { customArt(it, m.id) }
+    if (cf != null && cf.exists()) try { md.setArtworkData(cf.readBytes(), MediaMetadata.PICTURE_TYPE_FRONT_COVER) } catch (e: Exception) { }
+    return MediaItem.Builder().setMediaId(m.id.toString()).setUri(m.uri).setMediaMetadata(md.build()).build()
+}
 
 /** Plays music in the background. Also drives the equalizer, the sleep timer and the home-screen widget. */
 class PlaybackService : MediaSessionService() {
@@ -28,6 +31,7 @@ class PlaybackService : MediaSessionService() {
     private var eq: Equalizer? = null
     private var bass: BassBoost? = null
     private var virt: Virtualizer? = null
+    private var reverb: android.media.audiofx.PresetReverb? = null
     private var counted: String? = null
     private var gainDb: Float? = null
     private val gainRe = Regex("REPLAYGAIN_TRACK_GAIN[^0-9+\\-]*([+-]?[0-9]+(?:\\.[0-9]+)?)", RegexOption.IGNORE_CASE)
@@ -40,13 +44,28 @@ class PlaybackService : MediaSessionService() {
     }
     private lateinit var prefs: SharedPreferences
     private val h = Handler(Looper.getMainLooper())
+    private val saveTask = object : Runnable {
+        override fun run() {
+            saveLast()
+            if (session?.player?.isPlaying == true) h.postDelayed(this, 10000)
+        }
+    }
+
+    /** Remembers what was playing so Home can offer "Continue listening". */
+    private fun saveLast() {
+        val p = session?.player ?: return
+        if (p.mediaItemCount == 0) return
+        val ids = (0 until p.mediaItemCount).map { p.getMediaItemAt(it).mediaId.toLongOrNull() ?: 0L }
+        if (ids.any { it <= 0L }) return   // files opened from other apps are not in the library
+        Store(this).setLast(ids, p.currentMediaItemIndex, p.currentPosition)
+    }
     private val sleepTask = Runnable {
         session?.player?.pause()
         prefs.edit().putLong("sleep_at", 0L).apply()
     }
     private val listener = SharedPreferences.OnSharedPreferenceChangeListener { _, k ->
         if (k?.startsWith("eq_b") == true || k == "eq_on") applyEq()
-        if (k == "fx_bass" || k == "fx_virt" || k == "eq_on") applyFx()
+        if (k == "fx_bass" || k == "fx_virt" || k == "fx_reverb" || k == "eq_on") applyFx()
         if (k == "sleep_at") applySleep()
         if (k == "fade_s" || k == "rg_on") { h.removeCallbacks(fadeTask); fadeTask.run() }
     }
@@ -62,8 +81,10 @@ class PlaybackService : MediaSessionService() {
             override fun onIsPlayingChanged(isPlaying: Boolean) {
                 if (isPlaying) countCurrent(player, false)
                 h.removeCallbacks(fadeTask); fadeTask.run()
+                h.removeCallbacks(saveTask); saveTask.run()
             }
             override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
+                saveLast()
                 if (player.isPlaying && reason != Player.MEDIA_ITEM_TRANSITION_REASON_PLAYLIST_CHANGED)
                     countCurrent(player, reason == Player.MEDIA_ITEM_TRANSITION_REASON_REPEAT)
             }
@@ -79,7 +100,7 @@ class PlaybackService : MediaSessionService() {
     private fun pushWidget(p: Player) {
         try {
             val t = p.mediaMetadata.title?.toString()
-            MusicWidget.push(this, if (t.isNullOrEmpty()) "Jeevan Media" else t, p.mediaMetadata.artist?.toString() ?: "", p.isPlaying)
+            MusicWidget.push(this, if (t.isNullOrEmpty()) "Jeevan Ai" else t, p.mediaMetadata.artist?.toString() ?: "", p.isPlaying)
         } catch (e: Exception) { }
     }
 
@@ -133,8 +154,9 @@ class PlaybackService : MediaSessionService() {
 
     private fun setupEq(id: Int) {
         try {
-            eq?.release(); bass?.release(); virt?.release()
-            bass = null; virt = null
+            eq?.release(); bass?.release(); virt?.release(); reverb?.release()
+            bass = null; virt = null; reverb = null
+            try { reverb = android.media.audiofx.PresetReverb(0, id) } catch (ex: Exception) { }
             try { bass = BassBoost(0, id) } catch (ex: Exception) { }
             try { virt = Virtualizer(0, id) } catch (ex: Exception) { }
             val e = Equalizer(0, id); eq = e
@@ -152,6 +174,13 @@ class PlaybackService : MediaSessionService() {
         val on = prefs.getBoolean("eq_on", false)
         try { bass?.let { it.setStrength(prefs.getInt("fx_bass", 0).toShort()); it.enabled = on && prefs.getInt("fx_bass", 0) > 0 } } catch (ex: Exception) { }
         try { virt?.let { it.setStrength(prefs.getInt("fx_virt", 0).toShort()); it.enabled = on && prefs.getInt("fx_virt", 0) > 0 } } catch (ex: Exception) { }
+        try {
+            reverb?.let {
+                val v = prefs.getInt("fx_reverb", 0)
+                val preset = when { v <= 0 -> 0; v <= 200 -> 1; v <= 400 -> 2; v <= 600 -> 3; v <= 800 -> 4; else -> 5 }
+                it.preset = preset.toShort(); it.enabled = on && preset > 0
+            }
+        } catch (ex: Exception) { }
     }
 
     private fun applyEq() {
@@ -182,17 +211,18 @@ class PlaybackService : MediaSessionService() {
         val songs = queryMedia(this, K_AUDIO)
         if (songs.isEmpty()) return
         pl.shuffleModeEnabled = true
-        pl.setMediaItems(songs.map { mediaItemOf(it) })
+        pl.setMediaItems(songs.map { mediaItemOf(it, this) })
         pl.prepare(); pl.play()
     }
 
     override fun onGetSession(controllerInfo: MediaSession.ControllerInfo): MediaSession? = session
 
     override fun onDestroy() {
+        saveLast()
         h.removeCallbacksAndMessages(null)
         prefs.unregisterOnSharedPreferenceChangeListener(listener)
         eq?.release(); bass?.release(); virt?.release()
-        MusicWidget.push(this, prefs.getString("w_title", null) ?: "Jeevan Media", prefs.getString("w_artist", null) ?: "", false)
+        MusicWidget.push(this, prefs.getString("w_title", null) ?: "Jeevan Ai", prefs.getString("w_artist", null) ?: "", false)
         session?.run { player.release(); release() }
         session = null
         super.onDestroy()

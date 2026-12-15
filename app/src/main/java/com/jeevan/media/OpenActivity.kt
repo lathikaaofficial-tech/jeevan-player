@@ -14,7 +14,7 @@ import androidx.media3.session.SessionToken
 
 /**
  * Entry point for "Open with" from Files and other apps. It has no screen of its own: it works out whether
- * the file is a video, song or photo, hands it to the right Jeevan Media screen and closes itself.
+ * the file is a video, song or photo, hands it to the right Jeevan Ai screen and closes itself.
  */
 class OpenActivity : Activity() {
 
@@ -34,7 +34,7 @@ class OpenActivity : Activity() {
             ext in setOf("jpg", "jpeg", "png", "gif", "webp", "bmp", "heic", "heif") -> K_IMAGE
             else -> -1
         }
-        if (kind < 0) { toast("Jeevan Media can't open this type of file"); finish(); return }
+        if (kind < 0) { toast("Jeevan Ai can't open this type of file"); finish(); return }
 
         val m = describe(uri, kind)
         when (kind) {

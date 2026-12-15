@@ -37,7 +37,7 @@
                 android:textColor="@color/widget_text"
                 android:textStyle="bold"
                 android:textSize="15sp"
-                android:text="Jeevan Media"/>
+                android:text="Jeevan Ai"/>
 
             <TextView
                 android:id="@+id/w_artist"

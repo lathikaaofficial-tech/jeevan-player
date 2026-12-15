@@ -16,6 +16,7 @@ import android.widget.TextView
 /** Settings: theme (system / light / dark / black), accent colour, animations, video and photo options, widget. */
 class SettingsActivity : BaseActivity() {
     private lateinit var content: LinearLayout
+    override val fromLeft = true
 
     override fun onCreate(b: Bundle?) {
         super.onCreate(b)
@@ -123,6 +124,9 @@ class SettingsActivity : BaseActivity() {
             addView(toggle("Normalize volume (ReplayGain)", "Lowers loud songs that have ReplayGain tags. It never boosts quiet ones.", sp.getBoolean("rg_on", false)) {
                 Theme.set(this@SettingsActivity, "rg_on", it)
             })
+            addView(toggle("Find lyrics online", "Looks up lyrics from the song's name, singer and album. Only this text is sent, never your music.", sp.getBoolean("lyr_online", true)) {
+                Theme.set(this@SettingsActivity, "lyr_online", it)
+            })
             addView(label("Fade between songs", "Fades out at the end of a song and back in on the next. Gapless playback is already used where the file format allows."))
             val fs = listOf(0, 2, 4, 6, 8, 12)
             addView(segmented(fs.map { if (it == 0) "Off" else "$it s" }, fs.indexOf(sp.getInt("fade_s", 0)).coerceAtLeast(0)) {
@@ -161,7 +165,7 @@ class SettingsActivity : BaseActivity() {
         }
 
         card("About").apply {
-            addView(label("Jeevan Media", "Version 1.9  ·  Music, gallery and video, fully offline"))
+            addView(label("Jeevan Ai", "Version 1.12  ·  Music, gallery and video, works offline (lyrics lookup needs internet)"))
         }
     }
 
@@ -170,7 +174,7 @@ class SettingsActivity : BaseActivity() {
         if (Build.VERSION.SDK_INT >= 26 && awm.isRequestPinAppWidgetSupported) {
             awm.requestPinAppWidget(ComponentName(this, MusicWidget::class.java), null, null)
         } else {
-            message("Add the widget", "Long-press an empty spot on your home screen, choose Widgets, then pick Jeevan Media.")
+            message("Add the widget", "Long-press an empty spot on your home screen, choose Widgets, then pick Jeevan Ai.")
         }
     }
 }

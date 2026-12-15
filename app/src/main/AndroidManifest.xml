@@ -6,12 +6,13 @@
     <uses-permission android:name="android.permission.READ_EXTERNAL_STORAGE" android:maxSdkVersion="32"/>
     <uses-permission android:name="android.permission.WRITE_EXTERNAL_STORAGE" android:maxSdkVersion="28"/>
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS"/>
+    <uses-permission android:name="android.permission.INTERNET"/>
     <uses-permission android:name="android.permission.RECORD_AUDIO"/>
     <uses-permission android:name="android.permission.ACCESS_MEDIA_LOCATION"/>
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE"/>
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK"/>
-    <application android:label="Jeevan Media" android:icon="@drawable/ic_launcher"
-        android:roundIcon="@drawable/ic_launcher" android:theme="@style/AppTheme"
+    <application android:label="Jeevan Ai" android:icon="@mipmap/ic_launcher"
+        android:roundIcon="@mipmap/ic_launcher_round" android:theme="@style/AppTheme"
         android:requestLegacyExternalStorage="true">
         <activity android:name=".MainActivity" android:exported="false" android:launchMode="singleTop"/>
         <activity android:name=".HomeActivity" android:exported="true" android:launchMode="singleTop">
@@ -20,11 +21,50 @@
                 <category android:name="android.intent.category.LAUNCHER"/>
             </intent-filter>
         </activity>
+        <activity android:name=".OpenActivity" android:exported="true" android:theme="@style/Trampoline"
+            android:excludeFromRecents="true" android:noHistory="true">
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW"/>
+                <category android:name="android.intent.category.DEFAULT"/>
+                <category android:name="android.intent.category.BROWSABLE"/>
+                <data android:scheme="content"/>
+                <data android:scheme="file"/>
+                <data android:mimeType="video/*"/>
+            </intent-filter>
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW"/>
+                <category android:name="android.intent.category.DEFAULT"/>
+                <category android:name="android.intent.category.BROWSABLE"/>
+                <data android:scheme="content"/>
+                <data android:scheme="file"/>
+                <data android:mimeType="audio/*"/>
+            </intent-filter>
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW"/>
+                <category android:name="android.intent.category.DEFAULT"/>
+                <category android:name="android.intent.category.BROWSABLE"/>
+                <data android:scheme="content"/>
+                <data android:scheme="file"/>
+                <data android:mimeType="image/*"/>
+            </intent-filter>
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW"/>
+                <category android:name="android.intent.category.DEFAULT"/>
+                <category android:name="android.intent.category.BROWSABLE"/>
+                <data android:scheme="content"/>
+                <data android:scheme="file"/>
+                <data android:mimeType="application/ogg"/>
+            </intent-filter>
+        </activity>
         <activity android:name=".GalleryActivity" android:exported="false"/>
         <activity android:name=".VideoActivity" android:exported="false"/>
         <activity android:name=".ViewerActivity" android:exported="false"/>
         <activity android:name=".EditActivity" android:exported="false"/>
         <activity android:name=".TrimActivity" android:exported="false"/>
+        <activity android:name=".ShareActivity" android:exported="false"/>
+        <activity android:name=".VocalActivity" android:exported="false"/>
+        <activity android:name=".VideoFxActivity" android:exported="false"/>
+        <activity android:name=".FramesActivity" android:exported="false"/>
         <activity android:name=".ToolsActivity" android:exported="false"/>
         <activity android:name=".BatchActivity" android:exported="false"/>
         <activity android:name=".VaultActivity" android:exported="false" android:excludeFromRecents="true"/>

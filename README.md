@@ -1,4 +1,4 @@
-# Jeevan Media
+# Jeevan Ai
 Native Android app: music player, gallery and video player with a dynamic-island switcher. Fully offline.
 
 ## What's inside
@@ -11,7 +11,7 @@ Native Android app: music player, gallery and video player with a dynamic-island
 - **Multi-select** everywhere: long-press an item or tap the checklist icon, then share, delete, add to playlist, favourite, copy/move.
 - **Delete and edit** for songs (edit info, rename), videos (trim, rename) and photos (full editor).
 - **Video player**: double-tap right/left to skip forward/back (5, 10, 15 or 30 seconds), swipe for brightness, volume and scrubbing, lock, speed, subtitles, audio tracks, picture-in-picture.
-- **Home-screen widget**: long-press the home screen > Widgets > Jeevan Media (or Settings > Add widget).
+- **Home-screen widget**: long-press the home screen > Widgets > Jeevan Ai (or Settings > Add widget).
 
 ## Build
 Push to GitHub, open Actions > Build APK > Run workflow, then download the JeevanMedia-apk artifact.
@@ -22,3 +22,25 @@ Push to GitHub, open Actions > Build APK > Run workflow, then download the Jeeva
 - Swipe left to right to open Settings (the Settings button is gone).
 - The select button is gone: long-press any item to start multi-select.
 - The island switcher now sits at the bottom of the screen.
+
+## v1.10
+- Fixed: tapping a song or video now always plays it, and long-press always starts multi-select (tap and long-press are handled on the row itself).
+- Settings now slides in from the left when you swipe left to right, and slides back out to the left.
+- Jeevan Ai appears in "Open with" from Files and other apps for videos, songs and photos.
+
+## v1.11
+- New app name **Jeevan Ai** and new launcher icon.
+- Playlists, albums, artists and folders now open when tapped (row taps fixed).
+- Edit song: cover picture, title, singer and album (saved inside the app, original files untouched).
+- Lyrics: found online (LRCLIB) from the song details, saved for offline use; tap the lyrics to read all.
+- Now Playing: favorite and trim (saves the cut as a new song). Queue wraps round when Repeat all is on.
+- Home: Continue listening restores your last song list at the same spot.
+- Premium delete confirmation across all media.
+- Gallery grouped by This week / This month / Last month / month by month.
+- Swipe left or right to move between tabs (All, Folders, Favorites, Trash). Tap the big title (Gallery, Music, Videos) for Settings.
+
+## v1.12
+- Video: rotate, flip, slow and fast motion, colour adjustment (Effects). Frame-by-frame stepping, save a frame, extract frames, frames to PDF, collage, custom thumbnail (Frames and stills).
+- Home: On this day and Memories (from the dates your photos and videos were added).
+- Music: reverb added to the equalizer (bass boost, surround and custom EQ were already there). Vocal and music remover (offline, centre-channel method, no AI model).
+- Wi-Fi share: send and receive files with any nearby device through a browser, no internet needed (QR code included).

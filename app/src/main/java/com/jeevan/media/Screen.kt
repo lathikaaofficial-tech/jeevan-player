@@ -87,14 +87,14 @@ abstract class SectionActivity : BaseActivity() {
         val col = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         host.addView(col, FrameLayout.LayoutParams(MATCH, MATCH))
 
-        // Settings: swipe from left to right. Selecting: long-press any item.
+        // Settings: tap the big title. Switch tabs: swipe left or right. Selecting: long-press any item.
         col.addView(View(this), LinearLayout.LayoutParams(MATCH, dp(10)))
 
         // Row 2: title + subtitle + search, replaced by the selection bar while selecting
         subtitle = tv("", 13f, p.dim, 0, 1)
         val tcol = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            addView(tv(heading, 28f, p.text, 2, 1))
+            addView(tv(heading, 28f, p.text, 2, 1).apply { isClickable = true; setOnClickListener { openSettings() } })
             addView(subtitle)
         }
         titleRow = LinearLayout(this).apply {
@@ -174,6 +174,12 @@ abstract class SectionActivity : BaseActivity() {
     override val swipeToSettings = true
     override fun swipeAllowed(x: Float, y: Float) = !sel.on && !insideView(chipScroll, x, y)
 
+    /** Swipe right to go to the previous tab (All, Folders, Favorites…), swipe left for the next one. */
+    override fun onSwipe(dir: Int) {
+        val n = tab - dir
+        if (tabs.isNotEmpty() && n in tabs.indices) selectTab(n, dir)
+    }
+
     override fun onResume() {
         super.onResume()
         if (loaded) refreshIfChanged()
@@ -222,15 +228,19 @@ abstract class SectionActivity : BaseActivity() {
                 setOnClickListener { selectTab(i) }
             }
             chipRow.addView(chip, LinearLayout.LayoutParams(WRAP, dp(38)).apply { marginEnd = dp(8) })
+            if (on) chip.post { chipScroll.smoothScrollTo(maxOf(0, chip.left - dp(60)), 0) }
         }
     }
 
-    protected fun selectTab(i: Int) {
+    protected fun selectTab(i: Int, dir: Int = 0) {
         if (i == tab) return
         tab = i; drill = null
         sel.clear()
         applyTabs(tabs)
-        if (Theme.anim(this)) { body.alpha = 0f; body.animate().alpha(1f).setDuration(220).start() }
+        if (Theme.anim(this)) {
+            body.alpha = 0f; body.translationX = -dir * dpf(56f)
+            body.animate().alpha(1f).translationX(0f).setDuration(240).start()
+        }
         render()
     }
 
@@ -250,7 +260,7 @@ abstract class SectionActivity : BaseActivity() {
         if (isEmpty) {
             val noPerm = !hasMediaPerm()
             emptyText.text = when {
-                noPerm -> "Allow access to your media so Jeevan Media can show it."
+                noPerm -> "Allow access to your media so Jeevan Ai can show it."
                 query.isNotEmpty() -> "No matches for \"$query\""
                 inTrash() -> "Trash is empty"
                 else -> emptyMsg
@@ -264,9 +274,8 @@ abstract class SectionActivity : BaseActivity() {
         shown = items; selectable = true
         val ad = list.adapter as? MediaRowAdapter
         if (ad != null && sig == lastSig) { ad.items = items; ad.notifyDataSetChanged() }
-        else { list.adapter = MediaRowAdapter(this, items, kind, sel, ld, more); lastSig = sig }
-        list.setOnItemClickListener { _, _, i, _ -> (list.adapter as? MediaRowAdapter)?.items?.getOrNull(i)?.let { tapItem(it, i) } }
-        list.setOnItemLongClickListener { _, _, i, _ -> (list.adapter as? MediaRowAdapter)?.items?.getOrNull(i)?.let { longItem(it) }; true }
+        else { list.adapter = MediaRowAdapter(this, items, kind, sel, ld, more, ::tapItem, ::longItem); lastSig = sig }
+        list.onItemClickListener = null; list.onItemLongClickListener = null
         list.visibility = View.VISIBLE; grid.visibility = View.GONE
         showEmpty(items.isEmpty())
         onSelectionChanged()
@@ -274,12 +283,11 @@ abstract class SectionActivity : BaseActivity() {
 
     protected fun showPhotos(items: List<Media>, sig: String) {
         shown = items; selectable = true
-        val ad = grid.adapter as? PhotoAdapter
+        val ad = list.adapter as? PhotoSectionAdapter
         if (ad != null && sig == lastSig) { ad.items = items; ad.notifyDataSetChanged() }
-        else { grid.adapter = PhotoAdapter(this, items, sel, ld) { store.favs() }; lastSig = sig }
-        grid.setOnItemClickListener { _, _, i, _ -> (grid.adapter as? PhotoAdapter)?.items?.getOrNull(i)?.let { tapItem(it, i) } }
-        grid.setOnItemLongClickListener { _, _, i, _ -> (grid.adapter as? PhotoAdapter)?.items?.getOrNull(i)?.let { longItem(it) }; true }
-        grid.visibility = View.VISIBLE; list.visibility = View.GONE
+        else { list.adapter = PhotoSectionAdapter(this, items, Theme.cols(this), sel, ld, { store.favs() }, ::tapItem, ::longItem); lastSig = sig }
+        list.onItemClickListener = null; list.onItemLongClickListener = null
+        list.visibility = View.VISIBLE; grid.visibility = View.GONE
         showEmpty(items.isEmpty())
         onSelectionChanged()
     }
@@ -290,10 +298,9 @@ abstract class SectionActivity : BaseActivity() {
         shown = emptyList(); selectable = false
         if (sel.on) sel.clear()
         val ad = list.adapter as? RowAdapter
-        if (ad != null && sig == lastSig) { ad.rows = rows; ad.notifyDataSetChanged() }
-        else { list.adapter = RowAdapter(this, rows, ld, onMore); lastSig = sig }
-        list.setOnItemClickListener { _, _, i, _ -> onClick(i) }
-        list.setOnItemLongClickListener { _, _, i, _ -> onMore?.invoke(i); onMore != null }
+        if (ad != null && sig == lastSig) { ad.rows = rows; ad.onClick = onClick; ad.onMore = onMore; ad.notifyDataSetChanged() }
+        else { list.adapter = RowAdapter(this, rows, ld, onMore, onClick); lastSig = sig }
+        list.onItemClickListener = null; list.onItemLongClickListener = null
         list.visibility = View.VISIBLE; grid.visibility = View.GONE
         showEmpty(rows.isEmpty())
     }
@@ -343,9 +350,9 @@ abstract class SectionActivity : BaseActivity() {
     protected fun deleteItems(items: List<Media>) {
         if (items.isEmpty()) return
         val n = items.size
-        val run = { trashItems(items) { sel.clear(); toast(if (hasTrash) "Moved $n to trash" else "Deleted $n"); reload() } }
-        if (hasTrash) run()
-        else confirm("Delete ${if (n == 1) "this item" else "$n items"}?", "This removes the file from your phone for good.", "Delete", true) { run() }
+        confirmDelete(items, !hasTrash) {
+            trashItems(items) { sel.clear(); toast(if (hasTrash) "Moved $n to trash" else "Deleted $n"); reload() }
+        }
     }
 
     private fun restore(items: List<Media>) {
@@ -353,7 +360,7 @@ abstract class SectionActivity : BaseActivity() {
     }
 
     private fun eraseForever(items: List<Media>) {
-        confirm("Delete forever?", "This can't be undone.", "Delete", true) {
+        confirmDelete(items, true) {
             eraseItems(items) { sel.clear(); reload() }
         }
     }

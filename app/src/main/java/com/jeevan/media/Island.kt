@@ -39,7 +39,7 @@ object Island {
         }
 
         val secIcon = when (cur) { "g" -> R.drawable.ic_photo; "v" -> R.drawable.ic_movie; "h" -> R.drawable.ic_home; else -> R.drawable.ic_music }
-        val title = a.tv("Jeevan Media", 12.5f, Color.WHITE, 1, 1)
+        val title = a.tv("Jeevan Ai", 12.5f, Color.WHITE, 1, 1)
         val bars = EqBars(a, p.accent)
         val head = LinearLayout(a).apply {
             orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
@@ -116,7 +116,7 @@ object Island {
                     play.setImageResource(if (c.isPlaying) R.drawable.ic_pause else R.drawable.ic_play)
                     bars.playing = c.isPlaying
                     val t = c.mediaMetadata.title
-                    title.text = if (t.isNullOrEmpty()) "Jeevan Media" else t.toString()
+                    title.text = if (t.isNullOrEmpty()) "Jeevan Ai" else t.toString()
                 }
                 c.addListener(object : Player.Listener {
                     override fun onIsPlayingChanged(isPlaying: Boolean) { sync() }

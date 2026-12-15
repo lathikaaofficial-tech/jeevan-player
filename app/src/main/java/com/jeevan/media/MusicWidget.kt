@@ -25,7 +25,7 @@ class MusicWidget : AppWidgetProvider() {
         fun build(ctx: Context): RemoteViews {
             val p = ctx.getSharedPreferences("jm", 0)
             val rv = RemoteViews(ctx.packageName, R.layout.widget_music)
-            rv.setTextViewText(R.id.w_title, p.getString("w_title", null) ?: "Jeevan Media")
+            rv.setTextViewText(R.id.w_title, p.getString("w_title", null) ?: "Jeevan Ai")
             rv.setTextViewText(R.id.w_artist, p.getString("w_artist", null) ?: "Tap play to start your music")
             rv.setImageViewResource(R.id.w_play, if (p.getBoolean("w_play", false)) R.drawable.ic_pause else R.drawable.ic_play)
             rv.setOnClickPendingIntent(R.id.w_prev, svc(ctx, ACT_PREV, 1))

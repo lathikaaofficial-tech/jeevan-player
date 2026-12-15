@@ -40,6 +40,29 @@ class HomeActivity : BaseActivity() {
     private val rails = ArrayList<View>()
     override fun swipeAllowed(x: Float, y: Float) = rails.none { it.isShown && insideView(it, x, y) }
 
+    /** Restores the last queue at the saved position and starts playing it. */
+    private fun continueLast(songs: List<Media>) {
+        val st = Store(this)
+        val byId = songs.associateBy { it.id }
+        val list = st.lastQueue().mapNotNull { byId[it] }
+        if (list.isEmpty()) { toast("Those songs are no longer on this phone"); return }
+        val wantedId = st.lastQueue().getOrNull(st.lastIndex())
+        val idx = list.indexOfFirst { it.id == wantedId }.coerceAtLeast(0)
+        val pos = if (list[idx].id == wantedId) st.lastPos() else 0L
+        val fut = androidx.media3.session.MediaController.Builder(
+            this, androidx.media3.session.SessionToken(this, android.content.ComponentName(this, PlaybackService::class.java))
+        ).buildAsync()
+        fut.addListener({
+            try {
+                val c = fut.get()
+                c.setMediaItems(list.map { mediaItemOf(it, this) }, idx, pos)
+                c.prepare(); c.play()
+                androidx.media3.session.MediaController.releaseFuture(fut)
+                open(Intent(this, NowPlayingActivity::class.java))
+            } catch (e: Exception) { toast("Could not start playback") }
+        }, androidx.core.content.ContextCompat.getMainExecutor(this))
+    }
+
     /** Starts playback of the tapped song with the recent songs as the queue, then opens Now Playing. */
     private fun playSongs(list: List<Media>, index: Int) {
         val fut = androidx.media3.session.MediaController.Builder(
@@ -48,7 +71,7 @@ class HomeActivity : BaseActivity() {
         fut.addListener({
             try {
                 val c = fut.get()
-                c.setMediaItems(list.map { mediaItemOf(it) }, index.coerceAtLeast(0), 0)
+                c.setMediaItems(list.map { mediaItemOf(it, this) }, index.coerceAtLeast(0), 0)
                 c.prepare(); c.play()
                 androidx.media3.session.MediaController.releaseFuture(fut)
                 open(Intent(this, NowPlayingActivity::class.java))
@@ -91,7 +114,7 @@ class HomeActivity : BaseActivity() {
         content.removeAllViews(); rails.clear()
         built = true
 
-        content.addView(tv("Home", 28f, p.text, 2, 1).apply { setPadding(dp(24), 0, dp(24), 0) })
+        content.addView(tv("Home", 28f, p.text, 2, 1).apply { setPadding(dp(24), 0, dp(24), 0); isClickable = true; setOnClickListener { openSettings() } })
         content.addView(tv("${songs.size} songs  ·  ${videos.size} videos  ·  ${photos.size} photos", 13f, p.dim, 0, 1).apply { setPadding(dp(24), dp(2), dp(24), dp(14)) })
 
         content.addView(storageCard(songs, videos, photos), LinearLayout.LayoutParams(-1, -2).apply { setMargins(dp(16), 0, dp(16), 0) })
@@ -102,6 +125,10 @@ class HomeActivity : BaseActivity() {
         jump.addView(jumpCard("Gallery", "${photos.size}", R.drawable.ic_photo, GalleryActivity::class.java), LinearLayout.LayoutParams(0, dp(92), 1f).apply { marginEnd = dp(8) })
         jump.addView(jumpCard("Video", "${videos.size}", R.drawable.ic_movie, VideoActivity::class.java), LinearLayout.LayoutParams(0, dp(92), 1f))
         content.addView(jump, LinearLayout.LayoutParams(-1, -2).apply { setMargins(dp(16), dp(12), dp(16), 0) })
+        val jump2 = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        jump2.addView(jumpCard("Wi-Fi share", "No internet", R.drawable.ic_share, ShareActivity::class.java), LinearLayout.LayoutParams(0, dp(92), 1f).apply { marginEnd = dp(8) })
+        jump2.addView(View(this), LinearLayout.LayoutParams(0, dp(92), 2f))
+        content.addView(jump2, LinearLayout.LayoutParams(-1, -2).apply { setMargins(dp(16), dp(8), dp(16), 0) })
 
         if (resume.isNotEmpty()) {
             content.addView(header("Continue watching"))
@@ -112,6 +139,35 @@ class HomeActivity : BaseActivity() {
                     open(Intent(this, PlayerActivity::class.java))
                 }
             }, 168, 96))
+        }
+
+        // Continue listening: the queue that was playing last time
+        val byId = songs.associateBy { it.id }
+        val lastList = st.lastQueue().mapNotNull { byId[it] }
+        if (lastList.isNotEmpty()) {
+            val wanted = st.lastQueue().getOrNull(st.lastIndex())
+            val cur = lastList.firstOrNull { it.id == wanted } ?: lastList[0]
+            val box = LinearLayout(this).apply {
+                orientation = LinearLayout.VERTICAL
+                setPadding(dp(16), dp(14), dp(16), dp(14))
+                background = card(p.surface, dpf(24f), p)
+            }
+            val top = LinearLayout(this).apply { gravity = Gravity.CENTER_VERTICAL }
+            val art = ImageView(this).apply { scaleType = ImageView.ScaleType.CENTER_CROP; setBackgroundColor(p.surface2); clipRound(dpf(14f)) }
+            Art.load(this, art, cur.id, cur.albumId, ld, p.dim)
+            top.addView(art, LinearLayout.LayoutParams(dp(56), dp(56)))
+            val tcol = LinearLayout(this).apply {
+                orientation = LinearLayout.VERTICAL
+                addView(tv(cur.label, 15.5f, p.text, 1, 1))
+                addView(tv("${cur.artist}  ·  ${lastList.size} songs in the list", 12.5f, p.dim, 0, 1))
+            }
+            top.addView(tcol, LinearLayout.LayoutParams(0, -2, 1f).apply { setMargins(dp(12), 0, dp(8), 0) })
+            top.addView(textBtn("Continue", p.onAccent, p.ripple, p.accent) { continueLast(songs) })
+            box.addView(top)
+            val names = lastList.take(6).joinToString("  ·  ") { it.label }
+            box.addView(tv(names + if (lastList.size > 6) "  ·  …" else "", 12.5f, p.dim, 0, 1).apply { setPadding(0, dp(10), 0, 0) })
+            content.addView(header("Continue listening"))
+            content.addView(box, LinearLayout.LayoutParams(-1, -2).apply { setMargins(dp(16), 0, dp(16), 0) })
         }
 
         val recentSongs = songs.sortedByDescending { it.added }.take(14)
@@ -133,6 +189,51 @@ class HomeActivity : BaseActivity() {
                     open(Intent(this, ViewerActivity::class.java))
                 }
             }, 120, 120))
+        }
+        memories(photos, videos)
+    }
+
+    private fun isVideo(m: Media) = m.uri.toString().contains("/video/")
+
+    private fun openMemory(items: List<Media>, start: Media) {
+        if (isVideo(start)) { Shared.list = listOf(start); Shared.index = 0; open(Intent(this, PlayerActivity::class.java)); return }
+        val photos = items.filter { !isVideo(it) }
+        Shared.list = photos; Shared.index = photos.indexOf(start).coerceAtLeast(0)
+        open(Intent(this, ViewerActivity::class.java))
+    }
+
+    /** "On this day" and monthly memories, built from the dates your photos and videos were added. */
+    private fun memories(photos: List<Media>, videos: List<Media>) {
+        val all = (photos + videos).filter { it.added > 0 }
+        if (all.isEmpty()) return
+        val now = java.util.Calendar.getInstance()
+        val yr = now.get(java.util.Calendar.YEAR)
+        val md = now.get(java.util.Calendar.MONTH) * 100 + now.get(java.util.Calendar.DAY_OF_MONTH)
+        fun cal(m: Media) = java.util.Calendar.getInstance().apply { timeInMillis = m.added * 1000 }
+
+        val today = all.filter { val c = cal(it); c.get(java.util.Calendar.YEAR) < yr && c.get(java.util.Calendar.MONTH) * 100 + c.get(java.util.Calendar.DAY_OF_MONTH) == md }
+            .sortedByDescending { it.added }.take(20)
+        if (today.isNotEmpty()) {
+            content.addView(header("On this day"))
+            content.addView(rail(today.map { m ->
+                val ago = yr - cal(m).get(java.util.Calendar.YEAR)
+                Tile("$ago year${if (ago > 1) "s" else ""} ago", if (isVideo(m)) "Video" else "Photo", 0f) { iv -> iv.load(m.uri, ld) } to { openMemory(today, m) }
+            }, 130, 130))
+        }
+
+        val thisMonth = yr * 12 + now.get(java.util.Calendar.MONTH)
+        val groups = all.groupBy { val c = cal(it); c.get(java.util.Calendar.YEAR) * 12 + c.get(java.util.Calendar.MONTH) }
+            .filter { it.key < thisMonth && it.value.size >= 6 }
+            .entries.sortedByDescending { it.key }.take(6)
+        if (groups.isNotEmpty()) {
+            val fmt = java.text.SimpleDateFormat("MMMM yyyy", java.util.Locale.getDefault())
+            content.addView(header("Memories"))
+            content.addView(rail(groups.map { g ->
+                val items = g.value.sortedBy { it.added }
+                val cover = items.firstOrNull { !isVideo(it) } ?: items[0]
+                val label = fmt.format(java.util.Date(cover.added * 1000))
+                Tile(label, "${items.size} photos and videos", 0f) { iv -> iv.load(cover.uri, ld) } to { openMemory(items, cover) }
+            }, 150, 150))
         }
     }
 

@@ -93,7 +93,7 @@ class GalleryActivity : SectionActivity() {
             return
         }
         confirm("Move ${items.size} to the private vault?",
-            "They are encrypted inside Jeevan Media and removed from your gallery. Android will ask you to confirm the delete. If you uninstall the app, vault photos are lost.", "Move") {
+            "They are encrypted inside Jeevan Ai and removed from your gallery. Android will ask you to confirm the delete. If you uninstall the app, vault photos are lost.", "Move") {
             toast("Encrypting…")
             Thread {
                 val moved = items.filter { Vault.add(this, it.uri, it.name) }

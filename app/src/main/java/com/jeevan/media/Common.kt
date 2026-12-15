@@ -88,10 +88,11 @@ fun queryMedia(c: Context, kind: Int, trashed: Boolean = false): List<Media> {
                         var t = clean(q.getString(2), name.substringBeforeLast('.'))
                         var a = clean(q.getString(3), "Unknown artist")
                         st.meta(id)?.let { t = it.first; a = it.second }
+                        val alb = st.metaAlbum(id) ?: clean(q.getString(4), "Unknown album")
                         val raw = q.getString(9) ?: ""
                         val folder = if (Build.VERSION.SDK_INT >= 29) raw.trimEnd('/')
                             else raw.substringBeforeLast('/', "").removePrefix("/storage/emulated/0/").removePrefix("/")
-                        out.add(Media(id, uri, name, "", q.getLong(6), t, a, clean(q.getString(4), "Unknown album"), q.getLong(5), q.getLong(7), q.getLong(8), folder))
+                        out.add(Media(id, uri, name, "", q.getLong(6), t, a, alb, q.getLong(5), q.getLong(7), q.getLong(8), folder))
                     }
                     K_VIDEO -> out.add(Media(id, uri, name, q.getString(2) ?: "Other", q.getLong(3), name.substringBeforeLast('.'), "", "", 0L, q.getLong(4), q.getLong(5)))
                     else -> out.add(Media(id, uri, name, q.getString(2) ?: "Other", 0L, name.substringBeforeLast('.'), "", "", 0L, q.getLong(3), q.getLong(4)))
@@ -127,11 +128,37 @@ class Store(c: Context) {
     }
 
     fun meta(id: Long): Pair<String, String>? {
-        val s = p.getString("meta_$id", null) ?: return null
-        val i = s.indexOf('\u0001')
-        return if (i < 0) null else s.substring(0, i) to s.substring(i + 1)
+        val parts = (p.getString("meta_$id", null) ?: return null).split('\u0001')
+        return if (parts.size < 2) null else parts[0] to parts[1]
     }
-    fun setMeta(id: Long, title: String, artist: String) { p.edit().putString("meta_$id", title + "\u0001" + artist).apply() }
+    fun metaAlbum(id: Long): String? = (p.getString("meta_$id", null) ?: return null).split('\u0001').getOrNull(2)?.takeIf { it.isNotEmpty() }
+    fun setMeta(id: Long, title: String, artist: String, album: String = "") {
+        p.edit().putString("meta_$id", title + "\u0001" + artist + "\u0001" + album).apply()
+    }
+
+    // ---- favourite songs (separate from photo favourites because ids of different kinds can clash) ----
+    fun songFavs(): Set<String> = p.getStringSet("sfav", emptySet()) ?: emptySet()
+    fun setSongFavs(ids: Collection<Long>, on: Boolean) {
+        val s = songFavs().toMutableSet()
+        ids.forEach { if (on) s.add(it.toString()) else s.remove(it.toString()) }
+        p.edit().putStringSet("sfav", s).apply()
+    }
+
+    // ---- favourite videos ----
+    fun videoFavs(): Set<String> = p.getStringSet("vfav", emptySet()) ?: emptySet()
+    fun setVideoFavs(ids: Collection<Long>, on: Boolean) {
+        val s = videoFavs().toMutableSet()
+        ids.forEach { if (on) s.add(it.toString()) else s.remove(it.toString()) }
+        p.edit().putStringSet("vfav", s).apply()
+    }
+
+    // ---- last played queue (for "Continue listening" on Home) ----
+    fun setLast(ids: List<Long>, index: Int, posMs: Long) {
+        p.edit().putString("last_q", ids.take(300).joinToString(",")).putInt("last_i", index).putLong("last_pos", posMs).apply()
+    }
+    fun lastQueue(): List<Long> = (p.getString("last_q", "") ?: "").split(",").filter { it.isNotEmpty() }.mapNotNull { it.toLongOrNull() }
+    fun lastIndex() = p.getInt("last_i", 0)
+    fun lastPos() = p.getLong("last_pos", 0L)
 
     fun pos(id: Long) = p.getLong("pos_$id", 0L)
 
@@ -167,6 +194,9 @@ class Selection(val changed: () -> Unit) {
     fun clear() { ids.clear(); on = false; changed() }
 }
 
+/** Cover picked by the user for a song (saved inside the app). */
+fun customArt(c: Context, songId: Long): java.io.File = java.io.File(java.io.File(c.filesDir, "art"), "$songId.jpg")
+
 /** Album art for songs. Uses the modern thumbnail API on Android 10+ and the old album-art URI before that. */
 object Art {
     private val cache = object : LruCache<Long, Bitmap>(16 * 1024 * 1024) {
@@ -189,11 +219,18 @@ object Art {
         iv.setImageBitmap(bmp)
     }
 
+    fun forget(id: Long) { cache.remove(id); cache.remove(-id); missing.remove(id); missing.remove(-id) }
+
     fun load(c: Context, iv: ImageView, songId: Long, albumId: Long, ld: ImageLoader?, tint: Int, px: Int = 200) {
         val key = if (px > 300) -songId else songId
         iv.tag = key
         val hit = cache.get(key)
         if (hit != null) { show(iv, hit); return }
+        val cf = customArt(c, songId)
+        if (cf.exists()) {
+            val bmp = try { android.graphics.BitmapFactory.decodeFile(cf.absolutePath) } catch (e: Exception) { null }
+            if (bmp != null) { cache.put(key, bmp); show(iv, bmp); return }
+        }
         placeholder(iv, tint)
         if (missing.contains(key)) return
         if (Build.VERSION.SDK_INT >= 29) {
@@ -244,14 +281,30 @@ abstract class BaseActivity : Activity() {
                 android.view.MotionEvent.ACTION_DOWN -> { swX = e.rawX; swY = e.rawY; swT = e.eventTime }
                 android.view.MotionEvent.ACTION_UP -> {
                     val dx = e.rawX - swX; val dy = e.rawY - swY
-                    if (swX > dp(28) && dx > dp(120) && Math.abs(dy) < dx * 0.5f && e.eventTime - swT < 700 && swipeAllowed(swX, swY)) {
-                        open(Intent(this, SettingsActivity::class.java))
+                    val w = resources.displayMetrics.widthPixels
+                    // keep clear of the screen edges, where the system back gesture lives
+                    if (swX > dp(24) && swX < w - dp(24) && Math.abs(dx) > dp(100) && Math.abs(dy) < Math.abs(dx) * 0.5f &&
+                        e.eventTime - swT < 700 && swipeAllowed(swX, swY)) {
+                        onSwipe(if (dx > 0) 1 else -1)
                     }
                 }
             }
         }
         return super.dispatchTouchEvent(e)
     }
+
+    /** dir = 1 for a left-to-right swipe, -1 for right-to-left. By default a left-to-right swipe opens Settings. */
+    open fun onSwipe(dir: Int) { if (dir > 0) openSettings() }
+
+    /** Settings slides in from the left edge (matching the left-to-right swipe) and the screen below nudges right. */
+    fun openSettings() {
+        startActivity(Intent(this, SettingsActivity::class.java))
+        if (Theme.anim(this)) overridePendingTransition(R.anim.slide_in_left, R.anim.shift_out_right) else overridePendingTransition(0, 0)
+    }
+
+    /** True for screens that came in from the left, so they leave towards the left. */
+    open val fromLeft = false
+
     open fun onReady() {}
     open fun onResult(r: Int, res: Int, d: Intent?) {}
 
@@ -271,6 +324,7 @@ abstract class BaseActivity : Activity() {
         super.finish()
         when {
             quiet -> overridePendingTransition(R.anim.fade_in, R.anim.fade_out)
+            Theme.anim(this) && fromLeft -> overridePendingTransition(R.anim.shift_in_right, R.anim.slide_out_left)
             Theme.anim(this) -> overridePendingTransition(R.anim.shift_in_left, R.anim.slide_out_right)
             else -> overridePendingTransition(0, 0)
         }
@@ -328,8 +382,15 @@ abstract class BaseActivity : Activity() {
     /** Android 11+ moves to Trash (restorable). Older versions delete for good. */
     val hasTrash get() = Build.VERSION.SDK_INT >= 30
 
+    /** Files opened from other apps are not in the media database, so they can't be trashed / renamed here. */
+    private fun foreign(items: List<Media>): Boolean {
+        val bad = items.any { it.uri.authority != "media" || it.uri.pathSegments.firstOrNull() != "external" }
+        if (bad) toast("This file belongs to another app, so it can't be changed here")
+        return bad
+    }
+
     fun trashItems(items: List<Media>, done: () -> Unit) {
-        if (items.isEmpty()) return
+        if (items.isEmpty() || foreign(items)) return
         val uris = items.map { it.uri }
         if (Build.VERSION.SDK_INT >= 30) launch(MediaStore.createTrashRequest(contentResolver, uris, true), done)
         else legacyDelete(uris, done)
@@ -341,7 +402,7 @@ abstract class BaseActivity : Activity() {
     }
 
     fun eraseItems(items: List<Media>, done: () -> Unit) {
-        if (items.isEmpty()) return
+        if (items.isEmpty() || foreign(items)) return
         val uris = items.map { it.uri }
         if (Build.VERSION.SDK_INT >= 30) launch(MediaStore.createDeleteRequest(contentResolver, uris), done)
         else legacyDelete(uris, done)
@@ -362,6 +423,7 @@ abstract class BaseActivity : Activity() {
 
     /** Change fields of one item in the media database (rename etc). */
     fun updateItem(m: Media, values: ContentValues, done: () -> Unit) {
+        if (foreign(listOf(m))) return
         fun doUpdate() {
             try {
                 contentResolver.update(m.uri, values, null, null)
@@ -435,7 +497,9 @@ fun parseLrc(s: String): List<Pair<Long, String>> {
 /** Rows for songs and videos: thumbnail, title, details, a "more" button and a tick when selecting. */
 class MediaRowAdapter(
     val a: BaseActivity, var items: List<Media>, val kind: Int, val sel: Selection, val ld: ImageLoader,
-    val onMore: ((Media) -> Unit)?
+    val onMore: ((Media) -> Unit)?,
+    val onTap: (Media, Int) -> Unit = { _, _ -> },
+    val onLong: (Media) -> Unit = {}
 ) : BaseAdapter() {
     private val p = a.pal
     private val st = Store(a)
@@ -476,6 +540,9 @@ class MediaRowAdapter(
         (chk.layoutParams as LinearLayout.LayoutParams).apply { marginEnd = a.dp(8); marginStart = a.dp(4) }
         val row = LinearLayout(a).apply {
             orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
+            // The "more" button is focusable; without this a ListView row can swallow its own taps.
+            descendantFocusability = ViewGroup.FOCUS_BLOCK_DESCENDANTS
+            isClickable = true; isLongClickable = true
             setPadding(a.dp(16), a.dp(7), a.dp(8), a.dp(7))
             addView(frame, LinearLayout.LayoutParams(a.dp(tw), a.dp(th)))
             addView(col, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply { setMargins(a.dp(14), 0, a.dp(4), 0) })
@@ -496,7 +563,8 @@ class MediaRowAdapter(
         } else {
             h.s.text = m.bucket + "  ·  " + fmtSize(m.size)
             h.dur?.text = fmtDur(m.dur)
-            h.thumb.load(m.uri, ld)
+            val ct = customThumb(a, m.id)
+            if (ct.exists()) h.thumb.load(ct, ld) else h.thumb.load(m.uri, ld)
             val frac = if (m.dur > 0) st.pos(m.id).toFloat() / m.dur else 0f
             h.prog?.let { pv ->
                 if (frac in 0.02f..0.96f) {
@@ -506,6 +574,12 @@ class MediaRowAdapter(
             }
         }
         h.more.setOnClickListener { onMore?.invoke(m) }
+        // Tap and long-press are handled on the row itself so they always fire.
+        h.row.setOnClickListener { items.getOrNull(i)?.let { onTap(it, i) } }
+        h.row.setOnLongClickListener {
+            it.performHapticFeedback(android.view.HapticFeedbackConstants.LONG_PRESS)
+            items.getOrNull(i)?.let { x -> onLong(x) }; true
+        }
         h.more.visibility = if (sel.on || onMore == null) View.GONE else View.VISIBLE
         h.chk.visibility = if (sel.on) View.VISIBLE else View.GONE
         h.chk.setImageResource(if (isSel) R.drawable.ic_check_circle else R.drawable.ic_circle)
@@ -529,7 +603,9 @@ class MediaRowAdapter(
 
 /** Square photo cells with a tick circle while selecting and a small heart on favourites. */
 class PhotoAdapter(
-    val a: BaseActivity, var items: List<Media>, val sel: Selection, val ld: ImageLoader, val favs: () -> Set<String>
+    val a: BaseActivity, var items: List<Media>, val sel: Selection, val ld: ImageLoader, val favs: () -> Set<String>,
+    val onTap: (Media, Int) -> Unit = { _, _ -> },
+    val onLong: (Media) -> Unit = {}
 ) : BaseAdapter() {
     private val p = a.pal
 
@@ -545,6 +621,7 @@ class PhotoAdapter(
         val chk = a.ico(R.drawable.ic_circle, Color.WHITE, 24)
         val heart = a.ico(R.drawable.ic_heart, Color.WHITE, 16)
         val cell = SquareFrame(a).apply {
+            isClickable = true; isLongClickable = true
             addView(img, FrameLayout.LayoutParams(-1, -1))
             addView(heart, FrameLayout.LayoutParams(a.dp(16), a.dp(16), Gravity.START or Gravity.BOTTOM).apply { setMargins(a.dp(7), 0, 0, a.dp(7)) })
             addView(chk, FrameLayout.LayoutParams(a.dp(24), a.dp(24), Gravity.START or Gravity.TOP).apply { setMargins(a.dp(7), a.dp(7), 0, 0) })
@@ -558,6 +635,11 @@ class PhotoAdapter(
         val m = items[i]
         val isSel = sel.has(m.id)
         h.img.load(m.uri, ld)
+        h.cell.setOnClickListener { items.getOrNull(i)?.let { onTap(it, i) } }
+        h.cell.setOnLongClickListener {
+            it.performHapticFeedback(android.view.HapticFeedbackConstants.LONG_PRESS)
+            items.getOrNull(i)?.let { x -> onLong(x) }; true
+        }
         h.heart.visibility = if (favs().contains(m.id.toString())) View.VISIBLE else View.GONE
         h.chk.visibility = if (sel.on) View.VISIBLE else View.GONE
         h.chk.setImageResource(if (isSel) R.drawable.ic_check_circle else R.drawable.ic_circle)
@@ -579,10 +661,123 @@ class PhotoAdapter(
     }
 }
 
+/** Photos grouped under date headers (This week, This month, Last month, then month by month). */
+class PhotoSectionAdapter(
+    val a: BaseActivity, items: List<Media>, val cols: Int, val sel: Selection, val ld: ImageLoader, val favs: () -> Set<String>,
+    val onTap: (Media, Int) -> Unit, val onLong: (Media) -> Unit
+) : BaseAdapter() {
+    private val p = a.pal
+    private class Entry(val header: String?, val from: Int, val to: Int)
+    private class Cell(val cell: SquareFrame, val img: ImageView, val chk: ImageView, val heart: ImageView)
+    private class RowH(val row: LinearLayout, val cells: List<Cell>)
+
+    private var entries: List<Entry> = emptyList()
+    var items: List<Media> = items
+        set(v) { field = v; rebuild() }
+
+    private val gap = a.dp(3)
+    private val cellPx = (a.resources.displayMetrics.widthPixels - a.dp(8) - gap * (cols - 1)) / cols
+
+    init { rebuild() }
+
+    private fun rebuild() {
+        val cal = java.util.Calendar.getInstance().apply { firstDayOfWeek = java.util.Calendar.MONDAY }
+        fun startOfDay(c: java.util.Calendar) = c.apply { set(java.util.Calendar.HOUR_OF_DAY, 0); set(java.util.Calendar.MINUTE, 0); set(java.util.Calendar.SECOND, 0); set(java.util.Calendar.MILLISECOND, 0) }
+        val weekStart = startOfDay(cal.clone() as java.util.Calendar).apply { set(java.util.Calendar.DAY_OF_WEEK, java.util.Calendar.MONDAY) }.timeInMillis
+        val monthStart = startOfDay(cal.clone() as java.util.Calendar).apply { set(java.util.Calendar.DAY_OF_MONTH, 1) }
+        val monthMs = monthStart.timeInMillis
+        val lastMonthMs = (monthStart.clone() as java.util.Calendar).apply { add(java.util.Calendar.MONTH, -1) }.timeInMillis
+        val fmt = java.text.SimpleDateFormat("MMMM yyyy", java.util.Locale.getDefault())
+        fun label(m: Media): String {
+            val t = m.added * 1000L
+            return when {
+                t >= weekStart -> "This week"
+                t >= monthMs -> "This month"
+                t >= lastMonthMs -> "Last month"
+                else -> fmt.format(java.util.Date(t))
+            }
+        }
+        val out = ArrayList<Entry>()
+        var i = 0
+        while (i < items.size) {
+            val l = label(items[i])
+            var j = i
+            while (j < items.size && label(items[j]) == l) j++
+            out.add(Entry(l, i, i))
+            var k = i
+            while (k < j) { out.add(Entry(null, k, minOf(k + cols, j))); k += cols }
+            i = j
+        }
+        entries = out
+    }
+
+    override fun getCount() = entries.size
+    override fun getItem(i: Int): Any = entries[i]
+    override fun getItemId(i: Int) = i.toLong()
+    override fun getViewTypeCount() = 2
+    override fun getItemViewType(i: Int) = if (entries[i].header != null) 0 else 1
+    override fun isEnabled(position: Int) = false
+
+    private fun buildRow(): RowH {
+        val cells = ArrayList<Cell>()
+        val row = LinearLayout(a).apply { orientation = LinearLayout.HORIZONTAL; setPadding(a.dp(4), 0, a.dp(4), gap) }
+        for (k in 0 until cols) {
+            val img = ImageView(a).apply { scaleType = ImageView.ScaleType.CENTER_CROP; setBackgroundColor(p.surface2); clipRound(a.dpf(8f)) }
+            val chk = a.ico(R.drawable.ic_circle, Color.WHITE, 24)
+            val heart = a.ico(R.drawable.ic_heart, Color.WHITE, 16)
+            val cell = SquareFrame(a).apply {
+                isClickable = true; isLongClickable = true
+                addView(img, FrameLayout.LayoutParams(-1, -1))
+                addView(heart, FrameLayout.LayoutParams(a.dp(16), a.dp(16), Gravity.START or Gravity.BOTTOM).apply { setMargins(a.dp(7), 0, 0, a.dp(7)) })
+                addView(chk, FrameLayout.LayoutParams(a.dp(24), a.dp(24), Gravity.START or Gravity.TOP).apply { setMargins(a.dp(7), a.dp(7), 0, 0) })
+            }
+            cells.add(Cell(cell, img, chk, heart))
+            row.addView(cell, LinearLayout.LayoutParams(cellPx, cellPx).apply { if (k < cols - 1) marginEnd = gap })
+        }
+        return RowH(row, cells)
+    }
+
+    override fun getView(i: Int, v: View?, g: ViewGroup): View {
+        val e = entries[i]
+        if (e.header != null) {
+            val t = (v as? TextView) ?: a.tv("", 15f, p.text, 2, 1).apply { setPadding(a.dp(16), a.dp(18), a.dp(16), a.dp(8)) }
+            t.text = e.header
+            return t
+        }
+        val h = (v?.tag as? RowH) ?: buildRow().also { it.row.tag = it }
+        val f = favs()
+        for (k in 0 until cols) {
+            val idx = e.from + k
+            val cl = h.cells[k]
+            if (idx >= e.to) { cl.cell.visibility = View.INVISIBLE; continue }
+            cl.cell.visibility = View.VISIBLE
+            val m = items[idx]
+            val isSel = sel.has(m.id)
+            cl.img.load(m.uri, ld)
+            cl.heart.visibility = if (f.contains(m.id.toString())) View.VISIBLE else View.GONE
+            cl.chk.visibility = if (sel.on) View.VISIBLE else View.GONE
+            cl.chk.setImageResource(if (isSel) R.drawable.ic_check_circle else R.drawable.ic_circle)
+            cl.chk.setColorFilter(if (isSel) p.accent else Color.WHITE)
+            cl.cell.setBackgroundColor(if (isSel) p.tint(0x40) else 0)
+            val target = if (isSel) 0.84f else 1f
+            cl.img.scaleX = target; cl.img.scaleY = target
+            cl.cell.setOnClickListener { items.getOrNull(idx)?.let { onTap(it, idx) } }
+            cl.cell.setOnLongClickListener {
+                it.performHapticFeedback(android.view.HapticFeedbackConstants.LONG_PRESS)
+                items.getOrNull(idx)?.let { x -> onLong(x) }; true
+            }
+        }
+        return h.row
+    }
+}
+
 /** Simple rows: albums, artists, folders, playlists. */
 class Row(val t: String, val s: String, val art: Uri? = null, val icon: Int = 0, val songId: Long = 0L, val albumId: Long = 0L)
 
-class RowAdapter(val a: BaseActivity, var rows: List<Row>, val ld: ImageLoader, val onMore: ((Int) -> Unit)? = null) : BaseAdapter() {
+class RowAdapter(
+    val a: BaseActivity, var rows: List<Row>, val ld: ImageLoader, var onMore: ((Int) -> Unit)? = null,
+    var onClick: (Int) -> Unit = {}
+) : BaseAdapter() {
     private val p = a.pal
 
     private class H(val row: LinearLayout, val img: ImageView, val t: TextView, val s: TextView, val more: ImageView)
@@ -599,6 +794,8 @@ class RowAdapter(val a: BaseActivity, var rows: List<Row>, val ld: ImageLoader, 
         val more = a.ibtn(R.drawable.ic_more, p.dim, p.ripple, "More options", 40, 8) {}
         val row = LinearLayout(a).apply {
             orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
+            descendantFocusability = ViewGroup.FOCUS_BLOCK_DESCENDANTS
+            isClickable = true; isLongClickable = true
             setPadding(a.dp(16), a.dp(7), a.dp(8), a.dp(7))
             background = rbg(0, 0f, p.ripple)
             addView(img, LinearLayout.LayoutParams(a.dp(54), a.dp(54)))
@@ -617,6 +814,11 @@ class RowAdapter(val a: BaseActivity, var rows: List<Row>, val ld: ImageLoader, 
         h.s.visibility = if (r.s.isEmpty()) View.GONE else View.VISIBLE
         h.more.visibility = if (onMore == null) View.GONE else View.VISIBLE
         h.more.setOnClickListener { onMore?.invoke(i) }
+        h.row.setOnClickListener { onClick(i) }
+        h.row.setOnLongClickListener {
+            val om = onMore
+            if (om != null) { it.performHapticFeedback(android.view.HapticFeedbackConstants.LONG_PRESS); om(i); true } else false
+        }
         when {
             r.songId != 0L -> Art.load(a, h.img, r.songId, r.albumId, ld, p.dim)
             r.art != null -> { h.img.setPadding(0, 0, 0, 0); h.img.clearColorFilter(); h.img.scaleType = ImageView.ScaleType.CENTER_CROP; h.img.load(r.art, ld) }

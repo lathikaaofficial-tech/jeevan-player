@@ -49,6 +49,9 @@ class NowPlayingActivity : BaseActivity() {
     private lateinit var shuffle: ImageView
     private lateinit var repeat: ImageView
     private lateinit var sleepTv: TextView
+    private lateinit var favBtn: ImageView
+    private var plain = ""
+    private var lyrStatus = ""
     private lateinit var vizView: VizView
     private var viz: Visualizer? = null
     private var lrcIndex: HashMap<String, Uri>? = null
@@ -71,6 +74,9 @@ class NowPlayingActivity : BaseActivity() {
             gravity = Gravity.CENTER_VERTICAL
             addView(ibtn(R.drawable.ic_chevron_down, p.text, p.ripple, "Close") { finish() })
             addView(tv("Now playing", 13f, p.dim, 1).apply { gravity = Gravity.CENTER }, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
+            favBtn = ibtn(R.drawable.ic_heart_o, p.text, p.ripple, "Add to favorites") { toggleFav() }
+            addView(favBtn)
+            addView(ibtn(R.drawable.ic_content_cut, p.text, p.ripple, "Trim this song into a new song") { trimCurrent() })
             addView(ibtn(R.drawable.ic_queue, p.text, p.ripple, "Queue") { showQueue() })
             addView(ibtn(R.drawable.ic_more, p.text, p.ripple, "More") { moreSheet() })
         }
@@ -85,7 +91,7 @@ class NowPlayingActivity : BaseActivity() {
 
         titleTv = tv("Nothing playing", 23f, p.text, 2, 2).apply { gravity = Gravity.CENTER; setPadding(0, dp(6), 0, 0) }
         artistTv = tv("", 15f, p.dim, 0, 1).apply { gravity = Gravity.CENTER; setPadding(0, dp(4), 0, 0) }
-        lyr = tv("", 15f, p.dim).apply { gravity = Gravity.CENTER; setLineSpacing(0f, 1.2f) }
+        lyr = tv("", 15f, p.dim).apply { gravity = Gravity.CENTER; setLineSpacing(0f, 1.2f); isClickable = true; setOnClickListener { showLyrics() } }
         root.addView(titleTv); root.addView(artistTv)
         vizView = VizView(this, p.accent).apply { visibility = android.view.View.GONE }
         val mid = FrameLayout(this).apply {
@@ -150,7 +156,7 @@ class NowPlayingActivity : BaseActivity() {
             gravity = Gravity.CENTER
             val lp = { LinearLayout.LayoutParams(-2, -2).apply { setMargins(dp(5), 0, dp(5), 0) } }
             addView(chip(R.drawable.ic_equalizer, tv("Equalizer", 12f, p.dim, 1)) { showEq() }, lp())
-            addView(chip(R.drawable.ic_lyrics, tv("Lyrics", 12f, p.dim, 1)) { pickLrc() }, lp())
+            addView(chip(R.drawable.ic_lyrics, tv("Lyrics", 12f, p.dim, 1)) { lyricsSheet() }, lp())
             addView(chip(R.drawable.ic_timer, sleepTv) { sleepSheet() }, lp())
         }
         root.addView(actions, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(6) })
@@ -192,9 +198,13 @@ class NowPlayingActivity : BaseActivity() {
             if (id != null) {
                 Art.load(this, art, id, m.artworkUri?.lastPathSegment?.toLongOrNull() ?: 0L, ld, pal.dim, 640)
                 lrc = parseLrc(prefs.getString("lrc_$id", "") ?: "")
+                plain = prefs.getString("lrcp_$id", "") ?: ""
+                lyrStatus = ""
                 if (lrc.isEmpty()) autoLyrics(id, (m.title ?: "").toString())
+                if (lrc.isEmpty() && plain.isEmpty() && prefs.getBoolean("lyr_online", true)) fetchOnline(id, false)
             }
         }
+        refreshFav()
         val target = if (mc.isPlaying) 1f else 0.86f
         if (Theme.anim(this)) art.animate().scaleX(target).scaleY(target).setDuration(350).start() else { art.scaleX = target; art.scaleY = target }
     }
@@ -206,8 +216,13 @@ class NowPlayingActivity : BaseActivity() {
                 totT.text = fmtDur(it.duration)
                 if (!dragging) { seek.progress = (it.currentPosition * 1000 / it.duration).toInt(); curT.text = fmtDur(it.currentPosition) }
             }
-            if (lrc.isEmpty()) lyr.text = "No lyrics yet. Tap Lyrics to load a .lrc file."
-            else {
+            if (lrc.isEmpty()) {
+                lyr.text = when {
+                    plain.isNotEmpty() -> plain.lines().filter { l -> l.isNotBlank() }.take(5).joinToString("\n") + "\n…\nTap to read all"
+                    lyrStatus.isNotEmpty() -> lyrStatus
+                    else -> "No lyrics yet. Tap Lyrics to find them online or load a .lrc file."
+                }
+            } else {
                 val cur = lrc.indexOfLast { l -> l.first <= it.currentPosition }
                 val sb = SpannableStringBuilder()
                 for (i in cur - 2..cur + 2) if (i in lrc.indices) {
@@ -228,13 +243,108 @@ class NowPlayingActivity : BaseActivity() {
         h.postDelayed({ tick() }, 400)
     }
 
+    // ---------- favourite, trim, online lyrics ----------
+    private fun curId(): Long? = c?.currentMediaItem?.mediaId?.toLongOrNull()
+
+    private fun refreshFav() {
+        val id = curId() ?: return
+        val on = Store(this).songFavs().contains(id.toString())
+        favBtn.setImageResource(if (on) R.drawable.ic_heart else R.drawable.ic_heart_o)
+        favBtn.setColorFilter(if (on) pal.accent else pal.text)
+        favBtn.contentDescription = if (on) "Remove from favorites" else "Add to favorites"
+    }
+
+    private fun toggleFav() {
+        val id = curId() ?: return
+        val st = Store(this)
+        val on = !st.songFavs().contains(id.toString())
+        st.setSongFavs(listOf(id), on)
+        refreshFav(); favBtn.bounce()
+        toast(if (on) "Added to favorites" else "Removed from favorites")
+    }
+
+    private fun trimCurrent() {
+        val mc = c ?: return
+        val item = mc.currentMediaItem ?: run { toast("Nothing is playing"); return }
+        val uri = item.localConfiguration?.uri ?: return
+        val md = item.mediaMetadata
+        mc.pause()
+        open(Intent(this, TrimActivity::class.java).putExtra("uri", uri.toString()).putExtra("audio", true)
+            .putExtra("name", (md.title ?: "song").toString()).putExtra("artist", (md.artist ?: "").toString())
+            .putExtra("album", (md.albumTitle ?: "").toString()))
+    }
+
+    private fun fetchOnline(id: Long, announce: Boolean) {
+        val mc = c ?: return
+        val md = mc.mediaMetadata
+        val title = (md.title ?: "").toString(); val artist = (md.artist ?: "").toString(); val album = (md.albumTitle ?: "").toString()
+        val dur = if (mc.duration > 0) mc.duration / 1000 else 0L
+        if (title.isBlank()) return
+        lyrStatus = "Searching for lyrics online…"
+        Thread {
+            val r = Lyrics.fetch(title, artist, album, dur)
+            runOnUiThread {
+                if (isFinishing || lastId != id.toString()) return@runOnUiThread
+                when {
+                    r == null -> { lyrStatus = "No lyrics found online. Tap Lyrics to load a .lrc file."; if (announce) toast("No lyrics found") }
+                    r.synced != null -> { prefs.edit().putString("lrc_$id", r.synced).apply(); lrc = parseLrc(r.synced); lyrStatus = "" }
+                    else -> { prefs.edit().putString("lrcp_$id", r.plain).apply(); plain = r.plain ?: ""; lyrStatus = "" }
+                }
+            }
+        }.start()
+    }
+
+    private fun lyricsSheet() {
+        sheet("Lyrics", "", listOf(
+            Act(R.drawable.ic_search, "Find lyrics online") {
+                val id = curId()
+                if (id != null) {
+                    prefs.edit().remove("lrc_$id").remove("lrcp_$id").apply(); lrc = emptyList(); plain = ""
+                    fetchOnline(id, true)
+                }
+            },
+            Act(R.drawable.ic_lyrics, "Load a .lrc file") { pickLrc() },
+            Act(R.drawable.ic_folder, "Lyrics folder (auto-match)") { pickLrcFolder() }
+        ))
+    }
+
+    private fun showLyrics() {
+        val text = when {
+            lrc.isNotEmpty() -> lrc.joinToString("\n") { it.second }
+            plain.isNotEmpty() -> plain
+            else -> return
+        }
+        val p = pal
+        val d = Dialog(this, R.style.Sheet)
+        val r = dpf(26f)
+        val box = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL; setPadding(dp(24), dp(18), dp(24), dp(18))
+            background = android.graphics.drawable.GradientDrawable().apply {
+                setColor(p.surface); cornerRadii = floatArrayOf(r, r, r, r, 0f, 0f, 0f, 0f)
+            }
+            addView(tv((titleTv.text ?: "").toString(), 17f, p.text, 2, 1))
+            addView(tv((artistTv.text ?: "").toString(), 13f, p.dim, 0, 1).apply { setPadding(0, dp(2), 0, dp(10)) })
+            addView(ScrollView(this@NowPlayingActivity).apply {
+                isVerticalScrollBarEnabled = false
+                addView(tv(text, 16f, p.text).apply { setLineSpacing(0f, 1.3f) })
+            }, LinearLayout.LayoutParams(-1, minOf((resources.displayMetrics.heightPixels * 0.6f).toInt(), dp(520))))
+        }
+        d.setContentView(box)
+        d.window?.apply { setLayout(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT); setGravity(Gravity.BOTTOM) }
+        d.show()
+    }
+
     // ---------- menus ----------
     private fun moreSheet() {
         sheet("", "", listOf(
             Act(R.drawable.ic_queue, "Queue") { showQueue() },
             Act(R.drawable.ic_equalizer, "Equalizer") { showEq() },
-            Act(R.drawable.ic_lyrics, "Load lyrics (.lrc)") { pickLrc() },
-            Act(R.drawable.ic_folder, "Lyrics folder (auto-match)") { pickLrcFolder() },
+            Act(R.drawable.ic_lyrics, "Lyrics…") { lyricsSheet() },
+            Act(R.drawable.ic_music, "Remove vocals or music") {
+                val it0 = c?.currentMediaItem
+                val u = it0?.localConfiguration?.uri
+                if (u != null) open(Intent(this, VocalActivity::class.java).putExtra("uri", u.toString()).putExtra("name", (it0?.mediaMetadata?.title ?: "song").toString()))
+            },
             Act(R.drawable.ic_equalizer, if (prefs.getBoolean("viz_on", false)) "Turn visualizer off" else "Turn visualizer on") { toggleViz() },
             Act(R.drawable.ic_timer, "Sleep timer") { sleepSheet() }
         ))
@@ -336,7 +446,7 @@ class NowPlayingActivity : BaseActivity() {
             prefs.edit().putBoolean("viz_on", true).apply(); startViz()
         } else {
             confirm("Allow microphone permission?",
-                "Android only lets an app read the live audio spectrum with this permission. Jeevan Media never records or stores sound, and works fully offline.", "Allow") {
+                "Android only lets an app read the live audio spectrum with this permission. Jeevan Ai never records or stores sound, and works fully offline.", "Allow") {
                 requestPermissions(arrayOf(Manifest.permission.RECORD_AUDIO), 11)
             }
         }
@@ -416,10 +526,20 @@ class NowPlayingActivity : BaseActivity() {
             col.removeAllViews()
             val cur = mc.currentMediaItemIndex
             val n = mc.mediaItemCount
-            title.text = "Up next  ·  ${n - cur} left"
-            for (i in cur until minOf(n, cur + 100)) {
+            // With "repeat all" the songs before the current one come round again after the last one.
+            val wrap = mc.repeatMode == Player.REPEAT_MODE_ALL && !mc.shuffleModeEnabled
+            val order = ArrayList<Int>()
+            for (i in cur until n) order.add(i)
+            if (wrap) for (i in 0 until cur) order.add(i)
+            title.text = if (wrap) "Up next  ·  looping $n songs" else "Up next  ·  ${n - cur} left"
+            for (pos in 0 until minOf(order.size, 100)) {
+                val i = order[pos]
                 val m = mc.getMediaItemAt(i).mediaMetadata
-                val now = i == cur
+                val now = pos == 0
+                val wrapped = i < cur
+                if (wrapped && pos == n - cur) {
+                    col.addView(tv("Then repeats from the start", 12f, p.dim, 1).apply { setPadding(dp(14), dp(10), 0, dp(4)) })
+                }
                 val row = LinearLayout(this).apply {
                     gravity = Gravity.CENTER_VERTICAL; setPadding(dp(14), 0, dp(4), 0)
                     background = rbg(if (now) p.tint(0x26) else 0, dpf(14f), p.ripple)
@@ -432,12 +552,14 @@ class NowPlayingActivity : BaseActivity() {
                     addView(tv((m.artist ?: "").toString(), 12.5f, p.dim, 0, 1))
                 }
                 row.addView(t, LinearLayout.LayoutParams(0, -2, 1f))
-                if (i > cur) {
+                if (!now) {
+                    val lo = if (wrapped) 0 else cur + 1
+                    val hi = if (wrapped) cur - 1 else n - 1
                     row.addView(ibtn(R.drawable.ic_chevron_down, p.dim, p.ripple, "Move up", 40, 9) {
-                        if (i - 1 > cur) { mc.moveMediaItem(i, i - 1); rebuild() }
+                        if (i - 1 >= lo) { mc.moveMediaItem(i, i - 1); rebuild() }
                     }.apply { rotation = 180f })
                     row.addView(ibtn(R.drawable.ic_chevron_down, p.dim, p.ripple, "Move down", 40, 9) {
-                        if (i + 1 < n) { mc.moveMediaItem(i, i + 1); rebuild() }
+                        if (i + 1 <= hi) { mc.moveMediaItem(i, i + 1); rebuild() }
                     })
                     row.addView(ibtn(R.drawable.ic_close, p.dim, p.ripple, "Remove from queue", 40, 10) {
                         mc.removeMediaItem(i); if (mc.mediaItemCount == 0) d.dismiss() else rebuild()
@@ -546,7 +668,8 @@ class NowPlayingActivity : BaseActivity() {
             })
         }
         fx("Bass boost", "fx_bass")
-        fx("Virtualizer (wider sound)", "fx_virt")
+        fx("Surround (wider sound)", "fx_virt")
+        fx("Reverb (room to hall)", "fx_reverb")
 
         d.setContentView(ScrollView(this).apply { addView(box) })
         d.window?.apply { setLayout(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT); setGravity(Gravity.BOTTOM) }

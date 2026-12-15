@@ -215,11 +215,13 @@ class ViewerActivity : BaseActivity() {
 
     private fun delete() {
         val m = items[idx]
-        trashItems(listOf(m)) {
-            toast(if (hasTrash) "Moved to trash" else "Deleted")
-            items.removeAt(idx)
-            Shared.list = ArrayList(items)
-            if (items.isEmpty()) finish() else { idx = min(idx, items.size - 1); show() }
+        confirmDelete(listOf(m), !hasTrash) {
+            trashItems(listOf(m)) {
+                toast(if (hasTrash) "Moved to trash" else "Deleted")
+                items.removeAt(idx)
+                Shared.list = ArrayList(items)
+                if (items.isEmpty()) finish() else { idx = min(idx, items.size - 1); show() }
+            }
         }
     }
 
@@ -263,7 +265,7 @@ class ViewerActivity : BaseActivity() {
 
     private fun showLocation() {
         if (Build.VERSION.SDK_INT >= 29 && checkSelfPermission(android.Manifest.permission.ACCESS_MEDIA_LOCATION) != android.content.pm.PackageManager.PERMISSION_GRANTED) {
-            confirm("Allow location info?", "Photos hide where they were taken unless you allow this. Jeevan Media reads it on your phone only.", "Allow") {
+            confirm("Allow location info?", "Photos hide where they were taken unless you allow this. Jeevan Ai reads it on your phone only.", "Allow") {
                 requestPermissions(arrayOf(android.Manifest.permission.ACCESS_MEDIA_LOCATION), 12)
             }
             return
