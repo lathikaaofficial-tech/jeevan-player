@@ -22,3 +22,8 @@ Push to GitHub, open Actions > Build APK > Run workflow, then download the Jeeva
 - Swipe left to right to open Settings (the Settings button is gone).
 - The select button is gone: long-press any item to start multi-select.
 - The island switcher now sits at the bottom of the screen.
+
+## v1.10
+- Fixed: tapping a song or video now always plays it, and long-press always starts multi-select (tap and long-press are handled on the row itself).
+- Settings now slides in from the left when you swipe left to right, and slides back out to the left.
+- Jeevan Media appears in "Open with" from Files and other apps for videos, songs and photos.

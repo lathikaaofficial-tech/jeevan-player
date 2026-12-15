@@ -16,6 +16,7 @@ import android.widget.TextView
 /** Settings: theme (system / light / dark / black), accent colour, animations, video and photo options, widget. */
 class SettingsActivity : BaseActivity() {
     private lateinit var content: LinearLayout
+    override val fromLeft = true
 
     override fun onCreate(b: Bundle?) {
         super.onCreate(b)
