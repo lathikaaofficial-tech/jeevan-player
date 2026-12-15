@@ -264,8 +264,9 @@ abstract class SectionActivity : BaseActivity() {
         shown = items; selectable = true
         val ad = list.adapter as? MediaRowAdapter
         if (ad != null && sig == lastSig) { ad.items = items; ad.notifyDataSetChanged() }
-        else { list.adapter = MediaRowAdapter(this, items, kind, sel, ld, more, ::tapItem, ::longItem); lastSig = sig }
-        list.onItemClickListener = null; list.onItemLongClickListener = null
+        else { list.adapter = MediaRowAdapter(this, items, kind, sel, ld, more); lastSig = sig }
+        list.setOnItemClickListener { _, _, i, _ -> (list.adapter as? MediaRowAdapter)?.items?.getOrNull(i)?.let { tapItem(it, i) } }
+        list.setOnItemLongClickListener { _, _, i, _ -> (list.adapter as? MediaRowAdapter)?.items?.getOrNull(i)?.let { longItem(it) }; true }
         list.visibility = View.VISIBLE; grid.visibility = View.GONE
         showEmpty(items.isEmpty())
         onSelectionChanged()
@@ -275,8 +276,9 @@ abstract class SectionActivity : BaseActivity() {
         shown = items; selectable = true
         val ad = grid.adapter as? PhotoAdapter
         if (ad != null && sig == lastSig) { ad.items = items; ad.notifyDataSetChanged() }
-        else { grid.adapter = PhotoAdapter(this, items, sel, ld, { store.favs() }, ::tapItem, ::longItem); lastSig = sig }
-        grid.onItemClickListener = null; grid.onItemLongClickListener = null
+        else { grid.adapter = PhotoAdapter(this, items, sel, ld) { store.favs() }; lastSig = sig }
+        grid.setOnItemClickListener { _, _, i, _ -> (grid.adapter as? PhotoAdapter)?.items?.getOrNull(i)?.let { tapItem(it, i) } }
+        grid.setOnItemLongClickListener { _, _, i, _ -> (grid.adapter as? PhotoAdapter)?.items?.getOrNull(i)?.let { longItem(it) }; true }
         grid.visibility = View.VISIBLE; list.visibility = View.GONE
         showEmpty(items.isEmpty())
         onSelectionChanged()

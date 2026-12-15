@@ -245,22 +245,13 @@ abstract class BaseActivity : Activity() {
                 android.view.MotionEvent.ACTION_UP -> {
                     val dx = e.rawX - swX; val dy = e.rawY - swY
                     if (swX > dp(28) && dx > dp(120) && Math.abs(dy) < dx * 0.5f && e.eventTime - swT < 700 && swipeAllowed(swX, swY)) {
-                        openSettings()
+                        open(Intent(this, SettingsActivity::class.java))
                     }
                 }
             }
         }
         return super.dispatchTouchEvent(e)
     }
-    /** Settings slides in from the left edge (matching the left-to-right swipe) and the screen below nudges right. */
-    fun openSettings() {
-        startActivity(Intent(this, SettingsActivity::class.java))
-        if (Theme.anim(this)) overridePendingTransition(R.anim.slide_in_left, R.anim.shift_out_right) else overridePendingTransition(0, 0)
-    }
-
-    /** True for screens that came in from the left, so they leave towards the left. */
-    open val fromLeft = false
-
     open fun onReady() {}
     open fun onResult(r: Int, res: Int, d: Intent?) {}
 
@@ -280,7 +271,6 @@ abstract class BaseActivity : Activity() {
         super.finish()
         when {
             quiet -> overridePendingTransition(R.anim.fade_in, R.anim.fade_out)
-            Theme.anim(this) && fromLeft -> overridePendingTransition(R.anim.shift_in_right, R.anim.slide_out_left)
             Theme.anim(this) -> overridePendingTransition(R.anim.shift_in_left, R.anim.slide_out_right)
             else -> overridePendingTransition(0, 0)
         }
@@ -338,15 +328,8 @@ abstract class BaseActivity : Activity() {
     /** Android 11+ moves to Trash (restorable). Older versions delete for good. */
     val hasTrash get() = Build.VERSION.SDK_INT >= 30
 
-    /** Files opened from other apps are not in the media database, so they can't be trashed / renamed here. */
-    private fun foreign(items: List<Media>): Boolean {
-        val bad = items.any { it.uri.authority != "media" || it.uri.pathSegments.firstOrNull() != "external" }
-        if (bad) toast("This file belongs to another app, so it can't be changed here")
-        return bad
-    }
-
     fun trashItems(items: List<Media>, done: () -> Unit) {
-        if (items.isEmpty() || foreign(items)) return
+        if (items.isEmpty()) return
         val uris = items.map { it.uri }
         if (Build.VERSION.SDK_INT >= 30) launch(MediaStore.createTrashRequest(contentResolver, uris, true), done)
         else legacyDelete(uris, done)
@@ -358,7 +341,7 @@ abstract class BaseActivity : Activity() {
     }
 
     fun eraseItems(items: List<Media>, done: () -> Unit) {
-        if (items.isEmpty() || foreign(items)) return
+        if (items.isEmpty()) return
         val uris = items.map { it.uri }
         if (Build.VERSION.SDK_INT >= 30) launch(MediaStore.createDeleteRequest(contentResolver, uris), done)
         else legacyDelete(uris, done)
@@ -379,7 +362,6 @@ abstract class BaseActivity : Activity() {
 
     /** Change fields of one item in the media database (rename etc). */
     fun updateItem(m: Media, values: ContentValues, done: () -> Unit) {
-        if (foreign(listOf(m))) return
         fun doUpdate() {
             try {
                 contentResolver.update(m.uri, values, null, null)
@@ -453,9 +435,7 @@ fun parseLrc(s: String): List<Pair<Long, String>> {
 /** Rows for songs and videos: thumbnail, title, details, a "more" button and a tick when selecting. */
 class MediaRowAdapter(
     val a: BaseActivity, var items: List<Media>, val kind: Int, val sel: Selection, val ld: ImageLoader,
-    val onMore: ((Media) -> Unit)?,
-    val onTap: (Media, Int) -> Unit = { _, _ -> },
-    val onLong: (Media) -> Unit = {}
+    val onMore: ((Media) -> Unit)?
 ) : BaseAdapter() {
     private val p = a.pal
     private val st = Store(a)
@@ -496,9 +476,6 @@ class MediaRowAdapter(
         (chk.layoutParams as LinearLayout.LayoutParams).apply { marginEnd = a.dp(8); marginStart = a.dp(4) }
         val row = LinearLayout(a).apply {
             orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
-            // The "more" button is focusable; without this a ListView row can swallow its own taps.
-            descendantFocusability = ViewGroup.FOCUS_BLOCK_DESCENDANTS
-            isClickable = true; isLongClickable = true
             setPadding(a.dp(16), a.dp(7), a.dp(8), a.dp(7))
             addView(frame, LinearLayout.LayoutParams(a.dp(tw), a.dp(th)))
             addView(col, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply { setMargins(a.dp(14), 0, a.dp(4), 0) })
@@ -529,12 +506,6 @@ class MediaRowAdapter(
             }
         }
         h.more.setOnClickListener { onMore?.invoke(m) }
-        // Tap and long-press are handled on the row itself so they always fire.
-        h.row.setOnClickListener { items.getOrNull(i)?.let { onTap(it, i) } }
-        h.row.setOnLongClickListener {
-            it.performHapticFeedback(android.view.HapticFeedbackConstants.LONG_PRESS)
-            items.getOrNull(i)?.let { x -> onLong(x) }; true
-        }
         h.more.visibility = if (sel.on || onMore == null) View.GONE else View.VISIBLE
         h.chk.visibility = if (sel.on) View.VISIBLE else View.GONE
         h.chk.setImageResource(if (isSel) R.drawable.ic_check_circle else R.drawable.ic_circle)
@@ -558,9 +529,7 @@ class MediaRowAdapter(
 
 /** Square photo cells with a tick circle while selecting and a small heart on favourites. */
 class PhotoAdapter(
-    val a: BaseActivity, var items: List<Media>, val sel: Selection, val ld: ImageLoader, val favs: () -> Set<String>,
-    val onTap: (Media, Int) -> Unit = { _, _ -> },
-    val onLong: (Media) -> Unit = {}
+    val a: BaseActivity, var items: List<Media>, val sel: Selection, val ld: ImageLoader, val favs: () -> Set<String>
 ) : BaseAdapter() {
     private val p = a.pal
 
@@ -576,7 +545,6 @@ class PhotoAdapter(
         val chk = a.ico(R.drawable.ic_circle, Color.WHITE, 24)
         val heart = a.ico(R.drawable.ic_heart, Color.WHITE, 16)
         val cell = SquareFrame(a).apply {
-            isClickable = true; isLongClickable = true
             addView(img, FrameLayout.LayoutParams(-1, -1))
             addView(heart, FrameLayout.LayoutParams(a.dp(16), a.dp(16), Gravity.START or Gravity.BOTTOM).apply { setMargins(a.dp(7), 0, 0, a.dp(7)) })
             addView(chk, FrameLayout.LayoutParams(a.dp(24), a.dp(24), Gravity.START or Gravity.TOP).apply { setMargins(a.dp(7), a.dp(7), 0, 0) })
@@ -590,11 +558,6 @@ class PhotoAdapter(
         val m = items[i]
         val isSel = sel.has(m.id)
         h.img.load(m.uri, ld)
-        h.cell.setOnClickListener { items.getOrNull(i)?.let { onTap(it, i) } }
-        h.cell.setOnLongClickListener {
-            it.performHapticFeedback(android.view.HapticFeedbackConstants.LONG_PRESS)
-            items.getOrNull(i)?.let { x -> onLong(x) }; true
-        }
         h.heart.visibility = if (favs().contains(m.id.toString())) View.VISIBLE else View.GONE
         h.chk.visibility = if (sel.on) View.VISIBLE else View.GONE
         h.chk.setImageResource(if (isSel) R.drawable.ic_check_circle else R.drawable.ic_circle)
