@@ -27,13 +27,35 @@ class HomeActivity : BaseActivity() {
         host = FrameLayout(this).apply { setBackgroundColor(p.bg) }
         content = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(0, dp(64), 0, dp(28))
+            setPadding(0, dp(28), 0, dp(100))
         }
         val sv = ScrollView(this).apply { isVerticalScrollBarEnabled = false; overScrollMode = View.OVER_SCROLL_NEVER; addView(content) }
         host.addView(sv, FrameLayout.LayoutParams(-1, -1))
         setContentView(host)
         island = Island.attach(this, "h", host)
         ensurePerms()
+    }
+
+    override val swipeToSettings = true
+    private val rails = ArrayList<View>()
+    override fun swipeAllowed(x: Float, y: Float) = rails.none { it.isShown && insideView(it, x, y) }
+
+    /** Starts playback of the tapped song with the recent songs as the queue, then opens Now Playing. */
+    private fun playSongs(list: List<Media>, index: Int) {
+        val fut = androidx.media3.session.MediaController.Builder(
+            this, androidx.media3.session.SessionToken(this, android.content.ComponentName(this, PlaybackService::class.java))
+        ).buildAsync()
+        fut.addListener({
+            try {
+                val c = fut.get()
+                c.setMediaItems(list.map { mediaItemOf(it) }, index.coerceAtLeast(0), 0)
+                c.prepare(); c.play()
+                androidx.media3.session.MediaController.releaseFuture(fut)
+                open(Intent(this, NowPlayingActivity::class.java))
+            } catch (e: Exception) {
+                toast("Could not start playback")
+            }
+        }, androidx.core.content.ContextCompat.getMainExecutor(this))
     }
 
     override fun onResume() {
@@ -66,7 +88,7 @@ class HomeActivity : BaseActivity() {
 
     private fun build(songs: List<Media>, videos: List<Media>, photos: List<Media>, resume: List<Media>, st: Store) {
         val p = pal
-        content.removeAllViews()
+        content.removeAllViews(); rails.clear()
         built = true
 
         content.addView(tv("Home", 28f, p.text, 2, 1).apply { setPadding(dp(24), 0, dp(24), 0) })
@@ -97,7 +119,7 @@ class HomeActivity : BaseActivity() {
             content.addView(header("Recently added music"))
             content.addView(rail(recentSongs.map { s ->
                 Tile(s.label, s.artist, 0f) { iv -> Art.load(this, iv, s.id, s.albumId, ld, pal.dim) } to {
-                    open(Intent(this, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP)); finish()
+                    playSongs(recentSongs, recentSongs.indexOf(s))
                 }
             }, 120, 120))
         }
@@ -128,9 +150,8 @@ class HomeActivity : BaseActivity() {
             addView(tv(count, 12.5f, p.dim, 0, 1))
             setOnClickListener {
                 quiet = true
-                startActivity(Intent(this@HomeActivity, cls).addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP))
+                startActivity(Intent(this@HomeActivity, cls))
                 overridePendingTransition(R.anim.fade_in, R.anim.fade_out)
-                finish()
             }
             pressable(0.96f)
         }
@@ -167,7 +188,7 @@ class HomeActivity : BaseActivity() {
             }
             row.addView(col, LinearLayout.LayoutParams(-2, -2).apply { marginEnd = dp(10) })
         }
-        return HorizontalScrollView(this).apply { isHorizontalScrollBarEnabled = false; overScrollMode = View.OVER_SCROLL_NEVER; addView(row) }
+        return HorizontalScrollView(this).apply { isHorizontalScrollBarEnabled = false; overScrollMode = View.OVER_SCROLL_NEVER; addView(row); rails.add(this) }
     }
 
     private fun storageCard(songs: List<Media>, videos: List<Media>, photos: List<Media>): View {

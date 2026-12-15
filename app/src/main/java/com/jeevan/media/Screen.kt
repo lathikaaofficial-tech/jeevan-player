@@ -48,7 +48,7 @@ abstract class SectionActivity : BaseActivity() {
     private lateinit var selIcons: LinearLayout
     private lateinit var searchBar: LinearLayout
     private lateinit var searchBox: EditText
-    private lateinit var selectBtn: ImageView
+    private lateinit var chipScroll: HorizontalScrollView
     private lateinit var body: FrameLayout
     protected lateinit var list: ListView
     protected lateinit var grid: GridView
@@ -87,18 +87,8 @@ abstract class SectionActivity : BaseActivity() {
         val col = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         host.addView(col, FrameLayout.LayoutParams(MATCH, MATCH))
 
-        // Row 1: select button | (island floats here) | settings
-        selectBtn = ibtn(R.drawable.ic_checklist, p.text, p.ripple, "Select items") {
-            if (selectable) sel.start() else toast("Open a list of items to select them")
-        }
-        val settingsBtn = ibtn(R.drawable.ic_settings, p.text, p.ripple, "Settings") { open(Intent(this, SettingsActivity::class.java)) }
-        val row1 = LinearLayout(this).apply {
-            gravity = Gravity.CENTER_VERTICAL; setPadding(dp(8), dp(4), dp(8), 0)
-            addView(selectBtn)
-            addView(View(this@SectionActivity), LinearLayout.LayoutParams(0, 1, 1f))
-            addView(settingsBtn)
-        }
-        col.addView(row1, LinearLayout.LayoutParams(MATCH, dp(54)))
+        // Settings: swipe from left to right. Selecting: long-press any item.
+        col.addView(View(this), LinearLayout.LayoutParams(MATCH, dp(10)))
 
         // Row 2: title + subtitle + search, replaced by the selection bar while selecting
         subtitle = tv("", 13f, p.dim, 0, 1)
@@ -144,8 +134,8 @@ abstract class SectionActivity : BaseActivity() {
 
         // Tab chips
         chipRow = LinearLayout(this).apply { setPadding(dp(14), dp(4), dp(14), dp(4)); gravity = Gravity.CENTER_VERTICAL }
-        val hs = HorizontalScrollView(this).apply { isHorizontalScrollBarEnabled = false; overScrollMode = View.OVER_SCROLL_NEVER; addView(chipRow) }
-        col.addView(hs, LinearLayout.LayoutParams(MATCH, dp(50)))
+        chipScroll = HorizontalScrollView(this).apply { isHorizontalScrollBarEnabled = false; overScrollMode = View.OVER_SCROLL_NEVER; addView(chipRow) }
+        col.addView(chipScroll, LinearLayout.LayoutParams(MATCH, dp(50)))
 
         // Content
         body = FrameLayout(this)
@@ -172,7 +162,7 @@ abstract class SectionActivity : BaseActivity() {
         body.addView(grid, FrameLayout.LayoutParams(MATCH, MATCH))
         body.addView(emptyBox, FrameLayout.LayoutParams(MATCH, MATCH, Gravity.CENTER))
         col.addView(body, LinearLayout.LayoutParams(MATCH, 0, 1f))
-        bottom = FrameLayout(this)
+        bottom = FrameLayout(this).apply { setPadding(0, 0, 0, dp(64)) }  // room for the island
         col.addView(bottom, LinearLayout.LayoutParams(MATCH, WRAP))
 
         onFrame()
@@ -180,6 +170,9 @@ abstract class SectionActivity : BaseActivity() {
         island = Island.attach(this, sec, host)
         ensurePerms()
     }
+
+    override val swipeToSettings = true
+    override fun swipeAllowed(x: Float, y: Float) = !sel.on && !insideView(chipScroll, x, y)
 
     override fun onResume() {
         super.onResume()
@@ -268,7 +261,7 @@ abstract class SectionActivity : BaseActivity() {
     }
 
     protected fun showMedia(items: List<Media>, sig: String, more: ((Media) -> Unit)?) {
-        shown = items; selectable = true; selectBtn.alpha = 1f
+        shown = items; selectable = true
         val ad = list.adapter as? MediaRowAdapter
         if (ad != null && sig == lastSig) { ad.items = items; ad.notifyDataSetChanged() }
         else { list.adapter = MediaRowAdapter(this, items, kind, sel, ld, more); lastSig = sig }
@@ -280,7 +273,7 @@ abstract class SectionActivity : BaseActivity() {
     }
 
     protected fun showPhotos(items: List<Media>, sig: String) {
-        shown = items; selectable = true; selectBtn.alpha = 1f
+        shown = items; selectable = true
         val ad = grid.adapter as? PhotoAdapter
         if (ad != null && sig == lastSig) { ad.items = items; ad.notifyDataSetChanged() }
         else { grid.adapter = PhotoAdapter(this, items, sel, ld) { store.favs() }; lastSig = sig }
@@ -294,7 +287,7 @@ abstract class SectionActivity : BaseActivity() {
     protected fun showRows(
         rows: List<Row>, sig: String, onClick: (Int) -> Unit, onMore: ((Int) -> Unit)? = null
     ) {
-        shown = emptyList(); selectable = false; selectBtn.alpha = 0.35f
+        shown = emptyList(); selectable = false
         if (sel.on) sel.clear()
         val ad = list.adapter as? RowAdapter
         if (ad != null && sig == lastSig) { ad.rows = rows; ad.notifyDataSetChanged() }

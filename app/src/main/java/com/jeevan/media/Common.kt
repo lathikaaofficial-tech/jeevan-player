@@ -226,6 +226,32 @@ abstract class BaseActivity : Activity() {
     private var stamp = ""
     private var pendingOk: (() -> Unit)? = null
     open val needNotif = false
+    /** Screens that open Settings when you swipe from left to right. */
+    open val swipeToSettings = false
+    open fun swipeAllowed(x: Float, y: Float): Boolean = true
+    private var swX = 0f
+    private var swY = 0f
+    private var swT = 0L
+
+    fun insideView(v: View, x: Float, y: Float): Boolean {
+        val loc = IntArray(2); v.getLocationOnScreen(loc)
+        return x >= loc[0] && x <= loc[0] + v.width && y >= loc[1] && y <= loc[1] + v.height
+    }
+
+    override fun dispatchTouchEvent(e: android.view.MotionEvent): Boolean {
+        if (swipeToSettings) {
+            when (e.actionMasked) {
+                android.view.MotionEvent.ACTION_DOWN -> { swX = e.rawX; swY = e.rawY; swT = e.eventTime }
+                android.view.MotionEvent.ACTION_UP -> {
+                    val dx = e.rawX - swX; val dy = e.rawY - swY
+                    if (swX > dp(28) && dx > dp(120) && Math.abs(dy) < dx * 0.5f && e.eventTime - swT < 700 && swipeAllowed(swX, swY)) {
+                        open(Intent(this, SettingsActivity::class.java))
+                    }
+                }
+            }
+        }
+        return super.dispatchTouchEvent(e)
+    }
     open fun onReady() {}
     open fun onResult(r: Int, res: Int, d: Intent?) {}
 

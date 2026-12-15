@@ -35,7 +35,7 @@ object Island {
             if (key == "m" || key == "h") i.addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP)
             a.startActivity(i)
             a.overridePendingTransition(R.anim.fade_in, R.anim.fade_out)
-            if (cur != "m") a.finish()
+            if (cur != "m" && cur != "h") a.finish()
         }
 
         val secIcon = when (cur) { "g" -> R.drawable.ic_photo; "v" -> R.drawable.ic_movie; "h" -> R.drawable.ic_home; else -> R.drawable.ic_music }
@@ -91,11 +91,11 @@ object Island {
             setPadding(a.dp(14), a.dp(9), a.dp(14), a.dp(9))
             elevation = a.dpf(10f)
             isClickable = true
-            addView(head); addView(extra)
+            addView(extra); addView(head)   // the pill sits at the bottom and grows upward
         }
         val holder = FrameLayout(a)
-        holder.addView(pill, FrameLayout.LayoutParams(collapsedW, FrameLayout.LayoutParams.WRAP_CONTENT, Gravity.TOP or Gravity.CENTER_HORIZONTAL))
-        host.addView(holder, FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.WRAP_CONTENT, Gravity.TOP).apply { topMargin = a.dp(7) })
+        holder.addView(pill, FrameLayout.LayoutParams(collapsedW, FrameLayout.LayoutParams.WRAP_CONTENT, Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL))
+        host.addView(holder, FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.WRAP_CONTENT, Gravity.BOTTOM).apply { bottomMargin = a.dp(10) })
 
         fun setOpen(o: Boolean) {
             open = o

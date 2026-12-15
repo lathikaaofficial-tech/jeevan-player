@@ -15,3 +15,10 @@ Native Android app: music player, gallery and video player with a dynamic-island
 
 ## Build
 Push to GitHub, open Actions > Build APK > Run workflow, then download the JeevanMedia-apk artifact.
+
+## v1.9
+- Home is now the opening screen. Back from Music, Video or Gallery returns to Home.
+- Tapping a recent song on Home plays it and opens Now Playing.
+- Swipe left to right to open Settings (the Settings button is gone).
+- The select button is gone: long-press any item to start multi-select.
+- The island switcher now sits at the bottom of the screen.

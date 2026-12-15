@@ -161,7 +161,7 @@ class SettingsActivity : BaseActivity() {
         }
 
         card("About").apply {
-            addView(label("Jeevan Media", "Version 1.8  ·  Music, gallery and video, fully offline"))
+            addView(label("Jeevan Media", "Version 1.9  ·  Music, gallery and video, fully offline"))
         }
     }
 
