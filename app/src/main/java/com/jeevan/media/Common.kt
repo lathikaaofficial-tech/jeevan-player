@@ -610,9 +610,17 @@ class MediaRowAdapter(
     val onMore: ((Media) -> Unit)?,
     val onTap: (Media, Int) -> Unit = { _, _ -> },
     val onLong: (Media) -> Unit = {}
-) : BaseAdapter() {
+) : BaseAdapter(), Labeled {
     private val p = a.pal
     private val st = Store(a)
+
+    /** 0 = position ("12 / 840"), 1 = first letter of the title, 2 = first letter of the singer. */
+    var labelMode = 0
+    override fun labelAt(pos: Int): String {
+        val m = items.getOrNull(pos) ?: return ""
+        fun letter(s: String): String { val ch = s.trim().firstOrNull()?.uppercaseChar() ?: return "#"; return if (ch.isLetter()) ch.toString() else "#" }
+        return when (labelMode) { 1 -> letter(m.label); 2 -> letter(m.artist); else -> "${pos + 1} / ${items.size}" }
+    }
 
     private class H(
         val row: LinearLayout, val frame: FrameLayout, val thumb: ImageView, val dur: TextView?, val prog: View?,
@@ -775,9 +783,16 @@ class PhotoAdapter(
 class PhotoSectionAdapter(
     val a: BaseActivity, items: List<Media>, val cols: Int, val sel: Selection, val ld: ImageLoader, val favs: () -> Set<String>,
     val onTap: (Media, Int) -> Unit, val onLong: (Media) -> Unit
-) : BaseAdapter() {
+) : BaseAdapter(), Labeled {
     private val p = a.pal
     private class Entry(val header: String?, val from: Int, val to: Int)
+
+    /** The date heading above the row at [pos]. */
+    override fun labelAt(pos: Int): String {
+        var i = pos.coerceIn(0, (entries.size - 1).coerceAtLeast(0))
+        while (i >= 0) { entries.getOrNull(i)?.header?.let { return it }; i-- }
+        return ""
+    }
     private class Cell(val cell: SquareFrame, val img: ImageView, val chk: ImageView, val heart: ImageView)
     private class RowH(val row: LinearLayout, val cells: List<Cell>)
 

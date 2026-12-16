@@ -48,7 +48,7 @@ class VideoActivity : SectionActivity() {
             else -> {
                 val l = trash.filter { matches(it) }
                 refreshSubtitle("${l.size} in trash")
-                showMedia(l, "trash$query", null)
+                showMedia(l, "trash$query", ::trashSheet)
             }
         }
     }

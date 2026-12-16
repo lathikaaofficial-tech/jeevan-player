@@ -66,3 +66,17 @@ Push to GitHub, open Actions > Build APK > Run workflow, then download the Jeeva
 - **Sort** button on Music, Videos and Photos (name, artist, date, length, size). Your choice is remembered per screen.
 - **Shuffle play** button on the Music screen: plays what is on screen (or all songs) in random order.
 - **Playback speed** for music (0.5x to 2x, pitch unchanged) in the Now playing "More" menu.
+
+## v1.16
+- **Scroll handle** (photos, songs, videos): a new handle that only appears while you scroll and only reacts when you touch the handle itself, so photos near the right edge never get missed. Drag it and a bubble shows the date (photos) or letter (songs).
+- **Trash**: tap an item to view it, play it or open it. Hold to select, then restore or delete forever. Rows have a menu button too.
+- **Sleep timer**: "End of this song".
+- **Photo viewer**: "Set as wallpaper or contact photo" and "Open with another app".
+- **Backup and restore** (Settings): saves settings, playlists, favorites, play counts and lyrics to one file.
+
+## v1.17
+- **Play next** and **Add to queue** in the song menu (Play next also works while shuffling).
+- **Song details**: format, bitrate, size, folder, date added.
+- **Set as ringtone, notification or alarm** (Android asks once to allow changing system settings).
+- **Skip silence** (Settings > Music playback).
+- **Hide screenshots** from the main Photos list (Settings > Photos).

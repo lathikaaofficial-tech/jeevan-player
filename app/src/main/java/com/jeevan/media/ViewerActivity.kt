@@ -288,6 +288,18 @@ class ViewerActivity : BaseActivity() {
         val m = items[idx]
         sheet(m.name, "${idx + 1} of ${items.size}", listOf(
             Act(R.drawable.ic_slideshow, "Start slideshow") { startSlide() },
+            Act(R.drawable.ic_photo, "Set as wallpaper or contact photo") {
+                try {
+                    startActivity(Intent.createChooser(Intent(Intent.ACTION_ATTACH_DATA).setDataAndType(m.uri, "image/*")
+                        .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION).putExtra("mimeType", "image/*"), "Set as"))
+                } catch (e: Exception) { toast("No app can do this") }
+            },
+            Act(R.drawable.ic_share, "Open with another app") {
+                try {
+                    startActivity(Intent.createChooser(Intent(Intent.ACTION_VIEW).setDataAndType(m.uri, "image/*")
+                        .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION), "Open with"))
+                } catch (e: Exception) { toast("No app can open this") }
+            },
             Act(R.drawable.ic_info, "Show location on map") { showLocation() },
             Act(R.drawable.ic_copy, "Copy to album") { pickAlbum(m, false) },
             Act(R.drawable.ic_move, "Move to album") { pickAlbum(m, true) },

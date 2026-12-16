@@ -150,7 +150,7 @@ class MainActivity : SectionActivity() {
             else -> {
                 val l = trash.filter { matches(it) }
                 refreshSubtitle("${l.size} in trash")
-                showMedia(l, "trash$query", null)
+                showMedia(l, "trash$query", ::trashSheet)
             }
         }
     }
@@ -184,12 +184,59 @@ class MainActivity : SectionActivity() {
         ctl?.run { setMediaItems(mi, index, 0); prepare(); play() } ?: toast("Player is starting, try again")
     }
 
+    // ---------- queue, details, ringtone ----------
+    private fun queueSong(m: Media, next: Boolean) {
+        val c = ctl ?: run { toast("Player is starting, try again"); return }
+        val item = mediaItemOf(m, this)
+        if (c.mediaItemCount == 0) { c.setMediaItems(listOf(item)); c.prepare(); c.play(); return }
+        if (next) { c.addMediaItem(c.currentMediaItemIndex + 1, item); toast("Will play next") }
+        else { c.addMediaItem(item); toast("Added to the end of the queue") }
+    }
+
+    private fun songDetails(m: Media) {
+        Thread {
+            var mime = ""; var bitrate = 0L
+            try {
+                val r = android.media.MediaMetadataRetriever()
+                r.setDataSource(this, m.uri)
+                mime = r.extractMetadata(android.media.MediaMetadataRetriever.METADATA_KEY_MIMETYPE) ?: ""
+                bitrate = r.extractMetadata(android.media.MediaMetadataRetriever.METADATA_KEY_BITRATE)?.toLongOrNull() ?: 0L
+                r.release()
+            } catch (e: Exception) { }
+            val secs = if (m.added < 10_000_000_000L) m.added * 1000 else m.added
+            val added = if (m.added > 0) java.text.DateFormat.getDateTimeInstance().format(java.util.Date(secs)) else "Unknown"
+            val text = "Singer: ${m.artist}\nAlbum: ${m.album}\nLength: ${fmtDur(m.dur)}\n" +
+                (if (mime.isNotEmpty()) "Format: ${mime.substringAfter('/').uppercase()}\n" else "") +
+                (if (bitrate > 0) "Bitrate: ${bitrate / 1000} kbps\n" else "") +
+                "Size: ${fmtSize(m.size)}\nFile: ${m.name}\nFolder: ${m.folder}\nAdded: $added"
+            runOnUiThread { if (!isFinishing) message(m.label, text) }
+        }.start()
+    }
+
+    private fun setRingtone(m: Media) {
+        if (!android.provider.Settings.System.canWrite(this)) {
+            confirm("Allow changing ringtones", "Android needs your permission once. Turn on \"Allow modifying system settings\" for Jeevan Ai, then come back and try again.", "Open settings") {
+                startActivity(android.content.Intent(android.provider.Settings.ACTION_MANAGE_WRITE_SETTINGS, android.net.Uri.parse("package:$packageName")))
+            }
+            return
+        }
+        choose("Use \"${m.label}\" as", listOf("Phone ringtone", "Notification sound", "Alarm sound"), -1) { i ->
+            val type = listOf(android.media.RingtoneManager.TYPE_RINGTONE, android.media.RingtoneManager.TYPE_NOTIFICATION, android.media.RingtoneManager.TYPE_ALARM)[i]
+            try { android.media.RingtoneManager.setActualDefaultRingtoneUri(this, type, m.uri); toast("Done") }
+            catch (e: Exception) { toast("This phone didn't allow it") }
+        }
+    }
+
     // ---------- menus ----------
     private fun songMore(m: Media) {
         sheet(m.label, m.artist, listOf(
+            Act(R.drawable.ic_play, "Play next") { queueSong(m, true) },
+            Act(R.drawable.ic_queue, "Add to queue") { queueSong(m, false) },
             Act(R.drawable.ic_playlist_add, "Add to playlist") { addToPlaylist(listOf(m)) },
             favAct(listOf(m)),
             Act(R.drawable.ic_edit, "Edit song (cover, name, artist, album)") { editInfo(m) },
+            Act(R.drawable.ic_info, "Song details") { songDetails(m) },
+            Act(R.drawable.ic_timer, "Set as ringtone or alarm") { setRingtone(m) },
             Act(R.drawable.ic_music, "Remove vocals or music") { vocal(m) },
             Act(R.drawable.ic_rename, "Rename file") { renameDialog(m) },
             Act(R.drawable.ic_share, "Share") { shareMedia(listOf(m), K_AUDIO) },

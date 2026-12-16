@@ -2,6 +2,7 @@ package com.jeevan.media
 
 import android.appwidget.AppWidgetManager
 import android.content.ComponentName
+import android.content.Intent
 import android.content.res.ColorStateList
 import android.os.Build
 import android.os.Bundle
@@ -99,6 +100,62 @@ class SettingsActivity : BaseActivity() {
         return box
     }
 
+    override fun onResult(r: Int, res: Int, d: Intent?) {
+        val uri = d?.data ?: return
+        if (res != RESULT_OK) return
+        if (r == 21) writeBackup(uri) else if (r == 22) readBackup(uri)
+    }
+
+    private fun writeBackup(uri: android.net.Uri) {
+        try {
+            val sp = getSharedPreferences("jm", 0)
+            val arr = org.json.JSONArray()
+            for ((k, v) in sp.all) {
+                if (k == "sleep_at") continue
+                val o = org.json.JSONObject().put("k", k)
+                when (v) {
+                    is Boolean -> o.put("t", "b").put("v", v)
+                    is Int -> o.put("t", "i").put("v", v)
+                    is Long -> o.put("t", "l").put("v", v)
+                    is Float -> o.put("t", "f").put("v", v.toDouble())
+                    is String -> o.put("t", "s").put("v", v)
+                    is Set<*> -> o.put("t", "ss").put("v", org.json.JSONArray(v.map { it.toString() }))
+                    else -> continue
+                }
+                arr.put(o)
+            }
+            val root = org.json.JSONObject().put("app", "JeevanAi").put("version", 1).put("items", arr)
+            contentResolver.openOutputStream(uri, "wt")?.use { it.write(root.toString().toByteArray(Charsets.UTF_8)) }
+            toast("Backup saved")
+        } catch (e: Exception) { toast("Couldn't save the backup") }
+    }
+
+    private fun readBackup(uri: android.net.Uri) {
+        try {
+            val text = contentResolver.openInputStream(uri)?.use { it.readBytes().toString(Charsets.UTF_8) } ?: return
+            val root = org.json.JSONObject(text)
+            if (root.optString("app") != "JeevanAi") { toast("This is not a Jeevan Ai backup"); return }
+            val arr = root.getJSONArray("items")
+            confirm("Restore this backup?", "Your current settings, playlists and favorites are replaced by the ones in the file.", "Restore") {
+                val ed = getSharedPreferences("jm", 0).edit()
+                for (i in 0 until arr.length()) {
+                    val o = arr.getJSONObject(i); val k = o.getString("k")
+                    when (o.getString("t")) {
+                        "b" -> ed.putBoolean(k, o.getBoolean("v"))
+                        "i" -> ed.putInt(k, o.getInt("v"))
+                        "l" -> ed.putLong(k, o.getLong("v"))
+                        "f" -> ed.putFloat(k, o.getDouble("v").toFloat())
+                        "s" -> ed.putString(k, o.getString("v"))
+                        "ss" -> { val a = o.getJSONArray("v"); ed.putStringSet(k, (0 until a.length()).map { a.getString(it) }.toSet()) }
+                    }
+                }
+                ed.apply()
+                toast("Restored")
+                recreate()
+            }
+        } catch (e: Exception) { toast("Couldn't read that file") }
+    }
+
     private fun swatches(selected: Int): View {
         val p = pal
         val row = LinearLayout(this).apply { gravity = Gravity.CENTER_VERTICAL }
@@ -180,6 +237,9 @@ class SettingsActivity : BaseActivity() {
             addView(toggle("Find lyrics online", "Looks up lyrics from the song's name, singer and album. Only this text is sent, never your music.", sp.getBoolean("lyr_online", true)) {
                 Theme.set(this@SettingsActivity, "lyr_online", it)
             })
+            addView(toggle("Skip silence", "Jumps over long quiet parts in songs and podcasts.", sp.getBoolean("skip_silence", false)) {
+                Theme.set(this@SettingsActivity, "skip_silence", it)
+            })
             addView(toggle("Split singers by comma", "A song tagged \"Singer 1, Singer 2\" is listed under both singers. Turn off if a singer's own name has a comma.", sp.getBoolean("split_artists", true)) {
                 Theme.set(this@SettingsActivity, "split_artists", it)
             })
@@ -207,6 +267,9 @@ class SettingsActivity : BaseActivity() {
             addView(segmented(cols.map { "$it" }, cols.indexOf(Theme.cols(this@SettingsActivity)).coerceAtLeast(0)) {
                 Theme.set(this@SettingsActivity, "cols", cols[it]); recreate()
             })
+            addView(toggle("Hide screenshots", "Screenshots stay in their album but are left out of the main Photos list.", getSharedPreferences("jm", 0).getBoolean("hide_shots", false)) {
+                Theme.set(this@SettingsActivity, "hide_shots", it)
+            })
             addView(label("Slideshow speed", "Seconds per photo"))
             val secs = listOf(2, 3, 5, 10)
             addView(segmented(secs.map { "$it s" }, secs.indexOf(Theme.slideSec(this@SettingsActivity)).coerceAtLeast(0)) {
@@ -220,8 +283,18 @@ class SettingsActivity : BaseActivity() {
                 LinearLayout.LayoutParams(-1, dp(46)).apply { topMargin = dp(4) })
         }
 
+        card("Backup and restore").apply {
+            addView(label("Keep your setup safe", "Saves settings, playlists, favorites, play counts and lyrics into one file you can keep or move to another phone. Photos and songs are not included."))
+            addView(textBtn("Save backup file", p.onAccent, p.ripple, p.accent) { startActivityForResult(
+                Intent(Intent.ACTION_CREATE_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("application/json").putExtra(Intent.EXTRA_TITLE, "JeevanAi-backup.json"), 21) },
+                LinearLayout.LayoutParams(-1, dp(46)).apply { topMargin = dp(4) })
+            addView(textBtn("Restore from backup file", p.accent, p.ripple, p.surface2) { startActivityForResult(
+                Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("*/*"), 22) },
+                LinearLayout.LayoutParams(-1, dp(46)).apply { topMargin = dp(8) })
+        }
+
         card("About").apply {
-            addView(label("Jeevan Ai", "Version 1.15  ·  Music, gallery and video, works offline (lyrics lookup needs internet)"))
+            addView(label("Jeevan Ai", "Version 1.17  ·  Music, gallery and video, works offline (lyrics lookup needs internet)"))
         }
     }
 

@@ -182,13 +182,13 @@ abstract class SectionActivity : BaseActivity() {
         body = FrameLayout(this)
         list = ListView(this).apply {
             divider = null; dividerHeight = 0; selector = ColorDrawable(Color.TRANSPARENT)
-            overScrollMode = View.OVER_SCROLL_NEVER; isFastScrollEnabled = true; visibility = View.GONE
+            overScrollMode = View.OVER_SCROLL_NEVER; isFastScrollEnabled = false; visibility = View.GONE
         }
         grid = GridView(this).apply {
             numColumns = Theme.cols(this@SectionActivity); horizontalSpacing = dp(3); verticalSpacing = dp(3)
             setPadding(dp(4), dp(2), dp(4), dp(2)); clipToPadding = false
             selector = ColorDrawable(Color.TRANSPARENT)
-            overScrollMode = View.OVER_SCROLL_NEVER; isFastScrollEnabled = true; visibility = View.GONE
+            overScrollMode = View.OVER_SCROLL_NEVER; isFastScrollEnabled = false; visibility = View.GONE
         }
         emptyText = tv("", 16f, p.dim).apply { gravity = Gravity.CENTER; setPadding(dp(32), dp(12), dp(32), dp(12)) }
         emptyBtn = textBtn("Open settings", p.onAccent, p.ripple, p.accent) {
@@ -201,6 +201,7 @@ abstract class SectionActivity : BaseActivity() {
         }
         body.addView(list, FrameLayout.LayoutParams(MATCH, MATCH))
         body.addView(grid, FrameLayout.LayoutParams(MATCH, MATCH))
+        body.addView(FastScroller(this, list, p), FrameLayout.LayoutParams(MATCH, MATCH))
         body.addView(emptyBox, FrameLayout.LayoutParams(MATCH, MATCH, Gravity.CENTER))
         col.addView(body, LinearLayout.LayoutParams(MATCH, 0, 1f))
         bottom = FrameLayout(this).apply { setPadding(0, 0, 0, dp(64)) }  // room for the island
@@ -424,6 +425,12 @@ abstract class SectionActivity : BaseActivity() {
         val ad = list.adapter as? MediaRowAdapter
         if (ad != null && sig == lastSig) { ad.items = items; ad.notifyDataSetChanged() }
         else { list.adapter = MediaRowAdapter(this, items, kind, sel, ld, more, ::tapItem, ::longItem); lastSig = sig }
+        (list.adapter as? MediaRowAdapter)?.labelMode = when (sortNames().getOrElse(sortIdx) { "Default" }) {
+            "Name A–Z", "Name Z–A" -> 1
+            "Default" -> if (kind == K_AUDIO) 1 else 0
+            "Artist A–Z" -> 2
+            else -> 0
+        }
         list.onItemClickListener = null; list.onItemLongClickListener = null
         list.visibility = View.VISIBLE; grid.visibility = View.GONE
         showEmpty(items.isEmpty())
@@ -460,8 +467,7 @@ abstract class SectionActivity : BaseActivity() {
     private fun tapItem(m: Media, i: Int) {
         when {
             sel.on -> sel.toggle(m.id)
-            inTrash() -> trashSheet(m)
-            else -> openItem(m, i, shown)
+            else -> openItem(m, i, shown)   // also in Trash: you can look at it before deciding
         }
     }
 
@@ -502,7 +508,7 @@ abstract class SectionActivity : BaseActivity() {
         Act(R.drawable.ic_delete, "Delete forever", true) { eraseForever(items) }
     )
 
-    private fun trashSheet(m: Media) {
+    protected fun trashSheet(m: Media) {
         sheet(m.label, "In trash", trashActions(listOf(m)))
     }
 

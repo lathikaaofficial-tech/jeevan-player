@@ -431,7 +431,13 @@ class NowPlayingActivity : BaseActivity() {
 
     private fun sleepSheet() {
         val opts = listOf(0, 15, 30, 45, 60)
-        sheet("Sleep timer", "Pause the music automatically", opts.map { m ->
+        val endOfSong = Act(R.drawable.ic_timer, "End of this song") {
+            val mc = c
+            val left = if (mc != null && mc.duration > 0) mc.duration - mc.currentPosition else 0L
+            if (left > 0) { prefs.edit().putLong("sleep_at", System.currentTimeMillis() + left).apply(); toast("Music will pause when this song ends") }
+            else toast("Play a song first")
+        }
+        sheet("Sleep timer", "Pause the music automatically", listOf(endOfSong) + opts.map { m ->
             Act(R.drawable.ic_timer, if (m == 0) "Off" else "$m minutes") {
                 prefs.edit().putLong("sleep_at", if (m == 0) 0L else System.currentTimeMillis() + m * 60000L).apply()
                 toast(if (m == 0) "Sleep timer off" else "Music will pause in $m minutes")

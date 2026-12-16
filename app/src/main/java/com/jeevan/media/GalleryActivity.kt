@@ -23,7 +23,8 @@ class GalleryActivity : SectionActivity() {
         when (tabs[tab]) {
             "Photos" -> {
                 refreshSubtitle("${all.size} photos")
-                showPhotos(all.filter { matches(it) }, "photos$query")
+                val hideShots = getSharedPreferences("jm", 0).getBoolean("hide_shots", false)
+                showPhotos(all.filter { matches(it) && !(hideShots && it.bucket.contains("screenshot", true)) }, "photos$query$hideShots")
             }
             "Albums" -> {
                 val names2 = all.map { it.bucket }.distinct().sorted().filter { query.isEmpty() || it.lowercase().contains(query) }

@@ -61,6 +61,7 @@ class PlaybackService : MediaSessionService() {
         if (ids.any { it <= 0L }) return   // files opened from other apps are not in the library
         Store(this).setLast(ids, p.currentMediaItemIndex, p.currentPosition)
     }
+    private var exo: ExoPlayer? = null
     private val sleepTask = Runnable {
         session?.player?.pause()
         prefs.edit().putLong("sleep_at", 0L).apply()
@@ -69,6 +70,7 @@ class PlaybackService : MediaSessionService() {
         if (k?.startsWith("eq_b") == true || k == "eq_on") applyEq()
         if (k == "fx_bass" || k == "fx_virt" || k == "fx_reverb" || k == "eq_on") applyFx()
         if (k == "sleep_at") applySleep()
+        if (k == "skip_silence") exo?.skipSilenceEnabled = prefs.getBoolean("skip_silence", false)
         if (k == "fade_s" || k == "rg_on") { h.removeCallbacks(fadeTask); fadeTask.run() }
     }
 
@@ -76,6 +78,8 @@ class PlaybackService : MediaSessionService() {
         super.onCreate()
         prefs = getSharedPreferences("jm", 0)
         val player = ExoPlayer.Builder(this).setAudioAttributes(AudioAttributes.DEFAULT, true).setHandleAudioBecomingNoisy(true).build()
+        exo = player
+        player.skipSilenceEnabled = prefs.getBoolean("skip_silence", false)
         player.shuffleModeEnabled = prefs.getBoolean("shuffle_on", false)
         player.repeatMode = prefs.getInt("repeat_mode", Player.REPEAT_MODE_OFF)
         player.addListener(object : Player.Listener {
@@ -115,12 +119,33 @@ class PlaybackService : MediaSessionService() {
         p.setShuffleOrder(ShuffleOrder.DefaultShuffleOrder(intArrayOf(cur) + rest.toIntArray(), System.nanoTime()))
     }
 
+    /** "Play next" while shuffling: the new song goes right after the current one in the shuffle order. */
+    private fun playNextInShuffle(p: ExoPlayer, newIdx: Int) {
+        val tl = p.currentTimeline
+        val order = ArrayList<Int>()
+        var i = tl.getFirstWindowIndex(true)
+        while (i != androidx.media3.common.C.INDEX_UNSET && order.size <= tl.windowCount) {
+            order.add(i); i = tl.getNextWindowIndex(i, Player.REPEAT_MODE_OFF, true)
+        }
+        val cur = p.currentMediaItemIndex
+        val at = order.indexOf(cur)
+        if (at < 0 || order.size != p.mediaItemCount) return
+        val before = order.subList(0, at).filter { it != newIdx }
+        val after = order.subList(at + 1, order.size).filter { it != newIdx }
+        val all = (before + listOf(cur, newIdx) + after).toIntArray()
+        p.setShuffleOrder(ShuffleOrder.DefaultShuffleOrder(all, System.nanoTime()))
+    }
+
     /** Wraps the player so a new list, or turning shuffle on, always gives a fresh random order starting at the current song. */
     private fun shuffleAware(p: ExoPlayer): Player = object : ForwardingPlayer(p) {
         override fun setMediaItems(mediaItems: MutableList<MediaItem>) { super.setMediaItems(mediaItems); reshuffle(p) }
         override fun setMediaItems(mediaItems: MutableList<MediaItem>, resetPosition: Boolean) { super.setMediaItems(mediaItems, resetPosition); reshuffle(p) }
         override fun setMediaItems(mediaItems: MutableList<MediaItem>, startIndex: Int, startPositionMs: Long) {
             super.setMediaItems(mediaItems, startIndex, startPositionMs); reshuffle(p)
+        }
+        override fun addMediaItem(index: Int, mediaItem: MediaItem) {
+            super.addMediaItem(index, mediaItem)
+            if (p.shuffleModeEnabled && index == p.currentMediaItemIndex + 1) playNextInShuffle(p, index)
         }
         override fun setShuffleModeEnabled(shuffleModeEnabled: Boolean) {
             super.setShuffleModeEnabled(shuffleModeEnabled); if (shuffleModeEnabled) reshuffle(p)
