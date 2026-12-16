@@ -27,10 +27,10 @@ class OpenActivity : Activity() {
         val ext = (queryName(uri) ?: uri.lastPathSegment ?: "").substringAfterLast('.', "").lowercase()
         val kind = when {
             mime.startsWith("video/") -> K_VIDEO
-            mime.startsWith("audio/") || mime == "application/ogg" -> K_AUDIO
+            mime.startsWith("audio/") || mime == "application/ogg" || mime == "application/x-ogm" -> K_AUDIO
             mime.startsWith("image/") -> K_IMAGE
-            ext in setOf("mp4", "mkv", "webm", "3gp", "avi", "mov", "m4v", "ts") -> K_VIDEO
-            ext in setOf("mp3", "m4a", "aac", "flac", "wav", "ogg", "opus", "amr", "mid") -> K_AUDIO
+            ext in setOf("mp4", "mov", "avi", "mkv", "webm", "flv", "3gp", "3g2", "m4v", "mpg", "mpeg", "mpe", "ts", "m2ts", "mts", "vob", "pva", "iso", "asf", "wmv", "rm", "rmvb", "mxf", "dv", "nut", "divx", "ogv", "ogm", "m2v", "f4v", "evo", "bdmv", "ifo") -> K_VIDEO
+            ext in setOf("mp3", "m4a", "aac", "flac", "wav", "wv", "ogg", "oga", "opus", "amr", "mid", "midi", "kar", "wma", "ac3", "a52", "dts", "mp2", "mp1", "voc", "cda", "mka", "aiff", "aif", "ape", "tta", "mpc", "spx") -> K_AUDIO
             ext in setOf("jpg", "jpeg", "png", "gif", "webp", "bmp", "heic", "heif") -> K_IMAGE
             else -> -1
         }

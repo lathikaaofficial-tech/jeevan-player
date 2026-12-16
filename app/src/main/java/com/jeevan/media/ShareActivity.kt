@@ -67,7 +67,7 @@ class ShareActivity : BaseActivity() {
             addView(recvHead); addView(recvCol)
         }
         setContentView(LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL; setBackgroundColor(p.bg)
+            orientation = LinearLayout.VERTICAL; background = p.backdrop()
             addView(top, LinearLayout.LayoutParams(-1, dp(56)))
             addView(ScrollView(this@ShareActivity).apply { isVerticalScrollBarEnabled = false; addView(col) }, LinearLayout.LayoutParams(-1, 0, 1f))
         })

@@ -104,7 +104,7 @@ class FramesActivity : BaseActivity() {
         }
         busy = makeBusy()
         val page = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL; setBackgroundColor(p.bg)
+            orientation = LinearLayout.VERTICAL; background = p.backdrop()
             addView(top, LinearLayout.LayoutParams(-1, dp(56)))
             addView(pv, LinearLayout.LayoutParams(-1, 0, 1f))
             addView(controls)

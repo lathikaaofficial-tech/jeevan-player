@@ -61,7 +61,7 @@ class VocalActivity : BaseActivity() {
         busy = makeBusy()
         setContentView(FrameLayout(this).apply {
             addView(LinearLayout(this@VocalActivity).apply {
-                orientation = LinearLayout.VERTICAL; setBackgroundColor(p.bg)
+                orientation = LinearLayout.VERTICAL; background = p.backdrop()
                 addView(top, LinearLayout.LayoutParams(-1, dp(56))); addView(col)
             }, FrameLayout.LayoutParams(-1, -1))
             addView(busy.view, FrameLayout.LayoutParams(-1, -1))

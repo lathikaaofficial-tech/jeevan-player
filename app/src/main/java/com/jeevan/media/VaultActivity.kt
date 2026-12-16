@@ -147,7 +147,7 @@ class VaultActivity : BaseActivity() {
     override fun onCreate(b: Bundle?) {
         super.onCreate(b)
         window.setFlags(WindowManager.LayoutParams.FLAG_SECURE, WindowManager.LayoutParams.FLAG_SECURE)
-        root = FrameLayout(this).apply { setBackgroundColor(pal.bg) }
+        root = FrameLayout(this).apply { background = pal.backdrop() }
         setContentView(root)
         if (!Vault.hasPin(this)) setup() else lock()
     }
@@ -283,7 +283,7 @@ class VaultActivity : BaseActivity() {
             }
         }
         swap(LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL; setBackgroundColor(p.bg)
+            orientation = LinearLayout.VERTICAL; background = p.backdrop()
             addView(top, LinearLayout.LayoutParams(-1, dp(56)))
             addView(ScrollView(this@VaultActivity).apply { isVerticalScrollBarEnabled = false; addView(col) }, LinearLayout.LayoutParams(-1, 0, 1f))
         })

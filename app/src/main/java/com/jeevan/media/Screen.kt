@@ -9,7 +9,12 @@ import android.os.Bundle
 import android.provider.Settings
 import android.text.InputType
 import android.view.Gravity
+import android.view.HapticFeedbackConstants
+import android.view.MotionEvent
+import android.view.ScaleGestureDetector
 import android.view.View
+import android.view.animation.AccelerateInterpolator
+import android.view.animation.DecelerateInterpolator
 import android.view.inputmethod.EditorInfo
 import android.view.inputmethod.InputMethodManager
 import android.widget.BaseAdapter
@@ -83,7 +88,7 @@ abstract class SectionActivity : BaseActivity() {
     override fun onCreate(b: Bundle?) {
         super.onCreate(b)
         val p = pal
-        host = FrameLayout(this).apply { setBackgroundColor(p.bg) }
+        host = FrameLayout(this).apply { background = p.backdrop() }
         val col = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         host.addView(col, FrameLayout.LayoutParams(MATCH, MATCH))
 
@@ -172,17 +177,120 @@ abstract class SectionActivity : BaseActivity() {
     }
 
     override val swipeToSettings = true
-    override fun swipeAllowed(x: Float, y: Float) = !sel.on && !insideView(chipScroll, x, y)
+    override val liveSwipe = true
+    override fun swipeAllowed(x: Float, y: Float) = !sel.on && !insideView(chipScroll, x, y) && !zooming
+
+    private var switching = false
+
+    private fun tabValid(target: Int) = tabs.isNotEmpty() && target in tabs.indices
+
+    /** The page follows the finger. At the first or last tab it resists, like a stretched rubber band. */
+    override fun onDrag(dx: Float) {
+        if (switching) return
+        body.animate().cancel()
+        val w = resources.displayMetrics.widthPixels.toFloat()
+        val dir = if (dx > 0) 1 else -1
+        val shift = if (tabValid(tab - dir)) dx else dx * 0.22f
+        body.translationX = shift
+        body.alpha = 1f - minOf(Math.abs(shift) / w, 1f) * 0.55f
+    }
+
+    override fun onDragEnd(dx: Float, vx: Float) {
+        if (switching) return
+        val w = resources.displayMetrics.widthPixels.toFloat()
+        val dir = if (dx > 0) 1 else -1
+        val target = tab - dir
+        val fling = Math.abs(vx) > dpf(600f) && (vx > 0) == (dx > 0) && Math.abs(dx) > dpf(28f)
+        val commit = dx != 0f && tabValid(target) && (Math.abs(dx) > w * 0.28f || fling)
+        if (commit) slideToTab(target, dir, Math.abs(dx))
+        else body.animate().translationX(0f).alpha(1f).setDuration(220).setInterpolator(DecelerateInterpolator(1.6f)).start()
+    }
+
+    /** Current page slides off in the swipe direction, then the new one glides in from the other side. */
+    private fun slideToTab(target: Int, dir: Int, from: Float) {
+        val w = resources.displayMetrics.widthPixels.toFloat()
+        switching = true
+        body.animate().cancel()
+        body.animate().translationX(dir * w * 0.45f).alpha(0f).setDuration(130)
+            .setInterpolator(AccelerateInterpolator(1.4f)).withEndAction {
+                applyTabNow(target)
+                body.translationX = -dir * w * 0.3f; body.alpha = 0f
+                body.animate().translationX(0f).alpha(1f).setDuration(260)
+                    .setInterpolator(DecelerateInterpolator(1.8f)).withEndAction { switching = false }.start()
+            }.start()
+        chipRow.getChildAt(target)?.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+    }
 
     /** Swipe right to go to the previous tab (All, Folders, Favorites…), swipe left for the next one. */
     override fun onSwipe(dir: Int) {
         val n = tab - dir
-        if (tabs.isNotEmpty() && n in tabs.indices) selectTab(n, dir)
+        if (tabValid(n)) selectTab(n, dir)
+    }
+
+    // ---- pinch the photo grid: spread = bigger photos (fewer columns), pinch = smaller photos (more columns) ----
+    private var zooming = false
+    private val zoom by lazy {
+        ScaleGestureDetector(this, object : ScaleGestureDetector.SimpleOnScaleGestureListener() {
+            private var startCols = 3
+            private var applied = 3
+            private var cum = 1f
+            override fun onScaleBegin(d: ScaleGestureDetector): Boolean {
+                if (!zoomable()) return false
+                startCols = Theme.cols(this@SectionActivity); applied = startCols; cum = 1f
+                zooming = true
+                return true
+            }
+            override fun onScale(d: ScaleGestureDetector): Boolean {
+                cum *= d.scaleFactor
+                val target = Math.round(startCols / cum).coerceIn(1, 5)
+                if (target != applied) { applied = target; setCols(target) }
+                return true
+            }
+            override fun onScaleEnd(d: ScaleGestureDetector) { }
+        })
+    }
+
+    private fun zoomable() = sec == "g" && list.visibility == View.VISIBLE && list.adapter is PhotoSectionAdapter
+
+    override fun dispatchTouchEvent(e: MotionEvent): Boolean {
+        if (zoomable() || zooming) {
+            val was = zooming
+            zoom.onTouchEvent(e)
+            if (zooming && !was) {
+                // two fingers: stop the grid taps / scroll and the page swipe
+                val c = MotionEvent.obtain(e); c.action = MotionEvent.ACTION_CANCEL
+                super.dispatchTouchEvent(c); c.recycle()
+                return true
+            }
+            if (zooming) {
+                if (e.actionMasked == MotionEvent.ACTION_UP || e.actionMasked == MotionEvent.ACTION_CANCEL) zooming = false
+                return true
+            }
+        }
+        return super.dispatchTouchEvent(e)
+    }
+
+    private fun setCols(n: Int) {
+        if (n == Theme.cols(this)) return
+        Theme.set(this, "cols", n); syncStamp()
+        val old = list.adapter as? PhotoSectionAdapter
+        val first = old?.mediaIndexAt(list.firstVisiblePosition) ?: 0
+        render()
+        (list.adapter as? PhotoSectionAdapter)?.let { ad -> val pos = ad.positionOfMedia(first); list.post { list.setSelection(pos) } }
+        list.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+        if (Theme.anim(this)) {
+            list.alpha = 0.55f; list.scaleX = 0.97f; list.scaleY = 0.97f
+            list.animate().alpha(1f).scaleX(1f).scaleY(1f).setDuration(200).setInterpolator(DecelerateInterpolator()).start()
+        }
     }
 
     override fun onResume() {
         super.onResume()
-        if (loaded) refreshIfChanged()
+        if (loaded) {
+            val ad = list.adapter as? PhotoSectionAdapter
+            if (ad != null && ad.cols != Theme.cols(this)) render()
+            refreshIfChanged()
+        }
     }
 
     override fun onPause() { island?.collapse?.invoke(); super.onPause() }
@@ -232,16 +340,18 @@ abstract class SectionActivity : BaseActivity() {
         }
     }
 
-    protected fun selectTab(i: Int, dir: Int = 0) {
-        if (i == tab) return
+    private fun applyTabNow(i: Int) {
         tab = i; drill = null
         sel.clear()
         applyTabs(tabs)
-        if (Theme.anim(this)) {
-            body.alpha = 0f; body.translationX = -dir * dpf(56f)
-            body.animate().alpha(1f).translationX(0f).setDuration(240).start()
-        }
         render()
+    }
+
+    protected fun selectTab(i: Int, dir: Int = 0) {
+        if (i == tab || switching) return
+        if (!Theme.anim(this)) { applyTabNow(i); return }
+        // tapping a chip slides the same way a swipe would: a later tab arrives from the right
+        slideToTab(i, if (dir != 0) dir else if (i > tab) -1 else 1, 0f)
     }
 
     protected fun refreshSubtitle(default: String) {
@@ -283,7 +393,7 @@ abstract class SectionActivity : BaseActivity() {
 
     protected fun showPhotos(items: List<Media>, sig: String) {
         shown = items; selectable = true
-        val ad = list.adapter as? PhotoSectionAdapter
+        val ad = (list.adapter as? PhotoSectionAdapter)?.takeIf { it.cols == Theme.cols(this) }
         if (ad != null && sig == lastSig) { ad.items = items; ad.notifyDataSetChanged() }
         else { list.adapter = PhotoSectionAdapter(this, items, Theme.cols(this), sel, ld, { store.favs() }, ::tapItem, ::longItem); lastSig = sig }
         list.onItemClickListener = null; list.onItemLongClickListener = null

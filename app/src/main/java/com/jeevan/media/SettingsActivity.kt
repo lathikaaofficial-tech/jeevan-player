@@ -28,7 +28,7 @@ class SettingsActivity : BaseActivity() {
         }
         content = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(0, dp(4), 0, dp(32)) }
         val root = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL; setBackgroundColor(p.bg)
+            orientation = LinearLayout.VERTICAL; background = p.backdrop()
             addView(top, LinearLayout.LayoutParams(-1, dp(60)))
             addView(ScrollView(this@SettingsActivity).apply { isVerticalScrollBarEnabled = false; addView(content) }, LinearLayout.LayoutParams(-1, 0, 1f))
         }
@@ -65,6 +65,38 @@ class SettingsActivity : BaseActivity() {
             }, LinearLayout.LayoutParams(0, dp(40), 1f))
         }
         return row
+    }
+
+    /** Theme tiles, three per row. Each tile previews the theme's own background, card and text colours. */
+    private fun themeGrid(selected: Int): View {
+        val p = pal
+        val box = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        val per = 3
+        var i = 0
+        while (i < Theme.modeNames.size) {
+            val row = LinearLayout(this)
+            for (k in 0 until per) {
+                val idx = i + k
+                if (idx >= Theme.modeNames.size) { row.addView(View(this), LinearLayout.LayoutParams(0, dp(1), 1f)); continue }
+                val tp = Theme.palFor(this, idx)
+                val on = idx == selected
+                val tile = FrameLayout(this).apply {
+                    background = tp.backdrop(); clipRound(dpf(14f)); isClickable = true
+                    addView(View(this@SettingsActivity).apply { background = shape(tp.surface, dpf(8f)).apply { if (tp.edge != 0) setStroke(maxOf(1, (tp.edgeDp * resources.displayMetrics.density).toInt()), tp.edge) } },
+                        FrameLayout.LayoutParams(-1, dp(18), Gravity.TOP).apply { setMargins(dp(8), dp(8), dp(8), 0) })
+                    addView(tv(Theme.modeNames[idx], 13f, tp.text, 1).apply { gravity = Gravity.CENTER },
+                        FrameLayout.LayoutParams(-1, -2, Gravity.BOTTOM).apply { bottomMargin = dp(8) })
+                    if (on) addView(View(this@SettingsActivity).apply { background = android.graphics.drawable.GradientDrawable().apply { setColor(0); cornerRadius = dpf(14f); setStroke(dp(3), p.accent) } },
+                        FrameLayout.LayoutParams(-1, -1))
+                    setOnClickListener { Theme.set(this@SettingsActivity, "theme", idx); recreate() }
+                    pressable(0.96f)
+                }
+                row.addView(tile, LinearLayout.LayoutParams(0, dp(72), 1f).apply { setMargins(dp(4), dp(4), dp(4), dp(4)) })
+            }
+            box.addView(row)
+            i += per
+        }
+        return box
     }
 
     private fun swatches(selected: Int): View {
@@ -111,7 +143,7 @@ class SettingsActivity : BaseActivity() {
 
         card("Appearance").apply {
             addView(label("Theme", "Follow the phone, or pick one"))
-            addView(segmented(Theme.modeNames, Theme.mode(this@SettingsActivity)) { Theme.set(this@SettingsActivity, "theme", it); recreate() })
+            addView(themeGrid(Theme.mode(this@SettingsActivity)))
             addView(label("Accent colour"))
             addView(swatches(Theme.accentIdx(this@SettingsActivity)))
             addView(toggle("Animations", "Smooth transitions, press effects and fades", Theme.anim(this@SettingsActivity)) {
@@ -146,8 +178,8 @@ class SettingsActivity : BaseActivity() {
         }
 
         card("Photos").apply {
-            addView(label("Grid columns"))
-            val cols = listOf(2, 3, 4)
+            addView(label("Grid columns", "You can also pinch the photo grid: spread to zoom in, pinch to zoom out"))
+            val cols = listOf(1, 2, 3, 4, 5)
             addView(segmented(cols.map { "$it" }, cols.indexOf(Theme.cols(this@SettingsActivity)).coerceAtLeast(0)) {
                 Theme.set(this@SettingsActivity, "cols", cols[it]); recreate()
             })

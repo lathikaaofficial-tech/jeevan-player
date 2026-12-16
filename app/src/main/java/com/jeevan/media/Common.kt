@@ -135,6 +135,8 @@ class Store(c: Context) {
         val raw = p.getString("meta_$id", null) ?: return null
         return raw.split('\u0001').getOrNull(2)?.takeIf { it.isNotEmpty() }
     }
+    /** Forget the in-app override once the real file carries the tags. */
+    fun clearMeta(id: Long) { p.edit().remove("meta_$id").apply() }
     fun setMeta(id: Long, title: String, artist: String, album: String = "") {
         p.edit().putString("meta_$id", title + "\u0001" + artist + "\u0001" + album).apply()
     }
@@ -278,14 +280,77 @@ abstract class BaseActivity : Activity() {
         return x >= loc[0] && x <= loc[0] + v.width && y >= loc[1] && y <= loc[1] + v.height
     }
 
+    /** Screens that want the content to follow the finger while swiping (instead of a one-shot swipe). */
+    open val liveSwipe = false
+    open fun onDrag(dx: Float) {}
+    /** Called once when the finger lifts (or the gesture is cancelled, then dx = 0 and vx = 0). */
+    open fun onDragEnd(dx: Float, vx: Float) {}
+
+    private var dragging = false
+    private var dragDead = false
+    private var vt: android.view.VelocityTracker? = null
+
+    private fun cancelChildren(e: android.view.MotionEvent) {
+        val cancel = android.view.MotionEvent.obtain(e)
+        cancel.action = android.view.MotionEvent.ACTION_CANCEL
+        super.dispatchTouchEvent(cancel)
+        cancel.recycle()
+    }
+
+    private fun endVt() { vt?.recycle(); vt = null }
+
+    /** Keeps the saved look in step after a change made on this very screen (so it is not recreated needlessly). */
+    fun syncStamp() { stamp = Theme.stamp(this) }
+
     override fun dispatchTouchEvent(e: android.view.MotionEvent): Boolean {
+        if (swipeToSettings && liveSwipe) {
+            val w = resources.displayMetrics.widthPixels
+            val slop = android.view.ViewConfiguration.get(this).scaledTouchSlop
+            when (e.actionMasked) {
+                android.view.MotionEvent.ACTION_DOWN -> {
+                    swX = e.rawX; swY = e.rawY; swT = e.eventTime
+                    dragging = false
+                    // keep clear of the screen edges, where the system back gesture lives
+                    dragDead = swX <= dp(24) || swX >= w - dp(24) || !swipeAllowed(swX, swY)
+                    endVt(); vt = android.view.VelocityTracker.obtain().also { it.addMovement(e) }
+                }
+                android.view.MotionEvent.ACTION_POINTER_DOWN -> {
+                    dragDead = true
+                    if (dragging) { dragging = false; onDragEnd(0f, 0f); endVt() }
+                }
+                android.view.MotionEvent.ACTION_MOVE -> {
+                    vt?.addMovement(e)
+                    if (!dragging && !dragDead && e.pointerCount == 1) {
+                        val dx = e.rawX - swX; val dy = e.rawY - swY
+                        if (Math.abs(dx) > slop * 2 && Math.abs(dx) > Math.abs(dy) * 1.6f) {
+                            dragging = true; cancelChildren(e)
+                        } else if (Math.abs(dy) > slop * 2) dragDead = true   // it is a vertical scroll
+                    }
+                    if (dragging) { onDrag(e.rawX - swX); return true }
+                }
+                android.view.MotionEvent.ACTION_UP -> {
+                    if (dragging) {
+                        vt?.addMovement(e); vt?.computeCurrentVelocity(1000)
+                        val vx = vt?.xVelocity ?: 0f
+                        dragging = false; endVt()
+                        onDragEnd(e.rawX - swX, vx)
+                        return true
+                    }
+                    endVt()
+                }
+                android.view.MotionEvent.ACTION_CANCEL -> {
+                    if (dragging) { dragging = false; onDragEnd(0f, 0f) }
+                    endVt()
+                }
+            }
+            return super.dispatchTouchEvent(e)
+        }
         if (swipeToSettings) {
             when (e.actionMasked) {
                 android.view.MotionEvent.ACTION_DOWN -> { swX = e.rawX; swY = e.rawY; swT = e.eventTime }
                 android.view.MotionEvent.ACTION_UP -> {
                     val dx = e.rawX - swX; val dy = e.rawY - swY
                     val w = resources.displayMetrics.widthPixels
-                    // keep clear of the screen edges, where the system back gesture lives
                     if (swX > dp(24) && swX < w - dp(24) && Math.abs(dx) > dp(100) && Math.abs(dy) < Math.abs(dx) * 0.5f &&
                         e.eventTime - swT < 700 && swipeAllowed(swX, swY)) {
                         onSwipe(if (dx > 0) 1 else -1)
@@ -437,6 +502,48 @@ abstract class BaseActivity : Activity() {
             }
         }
         if (Build.VERSION.SDK_INT >= 30) launch(MediaStore.createWriteRequest(contentResolver, listOf(m.uri))) { doUpdate() } else doUpdate()
+    }
+
+    /**
+     * Writes song info (and cover) into the audio file and the media database, so other apps see it too.
+     * [done] gets true when the file itself was changed.
+     */
+    fun writeAudioTags(m: Media, title: String, artist: String, album: String, cover: android.graphics.Bitmap?, removeCover: Boolean, done: (Boolean) -> Unit) {
+        if (m.uri.authority != "media") { done(false); return }
+        fun go() {
+            Thread {
+                var denied: SecurityException? = null
+                val ok = try { TagWriter.write(this, m.uri, m.name, title, artist, album, cover, removeCover) }
+                    catch (e: SecurityException) { denied = e; false }
+                runOnUiThread {
+                    val d = denied
+                    if (d != null) {
+                        val ua = recoverable(d)
+                        if (ua != null) launch(ua) { go() } else done(false)
+                    } else {
+                        if (ok) {
+                            try {
+                                contentResolver.update(m.uri, ContentValues().apply {
+                                    put(MediaStore.Audio.Media.TITLE, title); put(MediaStore.Audio.Media.ARTIST, artist); put(MediaStore.Audio.Media.ALBUM, album)
+                                }, null, null)
+                            } catch (e: Exception) { }
+                            rescan(m)
+                        }
+                        done(ok)
+                    }
+                }
+            }.start()
+        }
+        if (Build.VERSION.SDK_INT >= 30) launch(MediaStore.createWriteRequest(contentResolver, listOf(m.uri))) { go() } else go()
+    }
+
+    /** Asks the system to re-read the file so album art and tags refresh everywhere. */
+    private fun rescan(m: Media) {
+        try {
+            contentResolver.query(m.uri, arrayOf("_data"), null, null, null)?.use { q ->
+                if (q.moveToFirst()) q.getString(0)?.let { android.media.MediaScannerConnection.scanFile(this, arrayOf(it), null, null) }
+            }
+        } catch (e: Exception) { }
     }
 
     /** Renames many items to "prefix_001.ext", "prefix_002.ext"… with a single permission prompt. */
@@ -712,6 +819,15 @@ class PhotoSectionAdapter(
             i = j
         }
         entries = out
+    }
+
+    /** Index (in [items]) of the first photo shown at list position [pos]. */
+    fun mediaIndexAt(pos: Int): Int = entries.getOrNull(pos)?.from ?: 0
+
+    /** List position of the row that holds photo number [idx]; used to keep the scroll place when the column count changes. */
+    fun positionOfMedia(idx: Int): Int {
+        val p = entries.indexOfFirst { it.header == null && idx >= it.from && idx < it.to }
+        return if (p >= 0) p else 0
     }
 
     override fun getCount() = entries.size

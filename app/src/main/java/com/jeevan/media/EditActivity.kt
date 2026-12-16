@@ -208,7 +208,7 @@ class EditActivity : BaseActivity() {
         tabRow = LinearLayout(this).apply { gravity = Gravity.CENTER; setPadding(dp(8), dp(6), dp(8), dp(6)) }
         panel = FrameLayout(this)
         val root = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL; setBackgroundColor(p.bg)
+            orientation = LinearLayout.VERTICAL; background = p.backdrop()
             addView(topBar, LinearLayout.LayoutParams(-1, dp(56)))
             addView(stage, LinearLayout.LayoutParams(-1, 0, 1f))
             addView(panel, LinearLayout.LayoutParams(-1, dp(168)))

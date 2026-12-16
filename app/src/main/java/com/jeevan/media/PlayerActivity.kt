@@ -128,6 +128,16 @@ class PlayerActivity : BaseActivity() {
         if (Shared.list.isEmpty()) { finish(); return }
 
         player = ExoPlayer.Builder(this).setAudioAttributes(AudioAttributes.DEFAULT, true).setHandleAudioBecomingNoisy(true).build()
+        player.addListener(object : androidx.media3.common.Player.Listener {
+            // ExoPlayer can't read this file or its codec: hand over to the VLC engine
+            override fun onPlayerError(error: androidx.media3.common.PlaybackException) {
+                val m = Shared.list.getOrNull(player.currentMediaItemIndex) ?: return
+                if (m.uri.scheme == null) return
+                startActivity(Intent(this@PlayerActivity, VlcActivity::class.java).setData(m.uri).putExtra("title", m.label))
+                overridePendingTransition(0, 0)
+                finish()
+            }
+        })
         pv = PlayerView(this).apply { useController = false; this.player = this@PlayerActivity.player; setBackgroundColor(Color.BLACK) }
         applySubStyle()
         val saved = Store(this).pos(Shared.list[Shared.index].id)

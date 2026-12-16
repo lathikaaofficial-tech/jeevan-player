@@ -45,7 +45,7 @@ fun ovalShape(fill: Int): GradientDrawable = GradientDrawable().apply { setShape
 
 /** Card background: fill plus a 1dp hairline border in dark themes. */
 fun card(fill: Int, r: Float, p: Pal): GradientDrawable = shape(fill, r).apply {
-    if (p.edge != 0) setStroke(maxOf(1, android.content.res.Resources.getSystem().displayMetrics.density.toInt()), p.edge)
+    if (p.edge != 0) setStroke(maxOf(1, (p.edgeDp * android.content.res.Resources.getSystem().displayMetrics.density).toInt()), p.edge)
 }
 
 /** Rounded background with a ripple on top. Pass fill = 0 for a transparent base. Optional hairline stroke colour. */

@@ -260,19 +260,31 @@ class MainActivity : SectionActivity() {
                 gravity = Gravity.END; setPadding(0, dp(14), 0, 0)
                 addView(textBtn("Cancel", p.dim, p.ripple) { coverView = null; d.dismiss() })
                 addView(textBtn("Save", p.accent, p.ripple) {
-                    store.setMeta(m.id, fTitle.text.toString().trim().ifEmpty { m.title }, fArtist.text.toString().trim().ifEmpty { m.artist },
-                        fAlbum.text.toString().trim().ifEmpty { m.album })
-                    val cf = customArt(this@MainActivity, m.id)
+                    val nt = fTitle.text.toString().trim().ifEmpty { m.title }
+                    val na = fArtist.text.toString().trim().ifEmpty { m.artist }
+                    val nb = fAlbum.text.toString().trim().ifEmpty { m.album }
                     val pc = pendingCover
+                    val drop = dropCover
+                    coverView = null; d.dismiss()
+                    // the app shows the change straight away; then it is written into the file itself
+                    store.setMeta(m.id, nt, na, nb)
+                    val cf = customArt(this@MainActivity, m.id)
                     if (pc != null) {
                         try {
                             cf.parentFile?.mkdirs()
                             cf.outputStream().use { pc.compress(android.graphics.Bitmap.CompressFormat.JPEG, 90, it) }
                         } catch (e: Exception) { toast("Couldn't save the cover") }
-                    } else if (dropCover) cf.delete()
+                    } else if (drop) cf.delete()
                     Art.forget(m.id)
-                    coverView = null; d.dismiss()
-                    sel.clear(); toast("Saved"); reload()
+                    sel.clear(); reload()
+                    writeAudioTags(m, nt, na, nb, pc, drop) { ok ->
+                        if (ok) {
+                            // the file now carries the text, so the in-app copy of it is no longer needed
+                            store.clearMeta(m.id); Art.forget(m.id)
+                            toast("Saved in the file. Other apps will show it too")
+                        } else toast("Saved in Jeevan Ai only. This file couldn't be changed")
+                        reload()
+                    }
                 })
             })
         }

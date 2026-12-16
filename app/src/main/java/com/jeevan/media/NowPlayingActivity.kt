@@ -68,7 +68,7 @@ class NowPlayingActivity : BaseActivity() {
         val dm = resources.displayMetrics
         val artSize = minOf(dm.widthPixels - dp(72), (dm.heightPixels * 0.36f).toInt())
         val root = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL; setBackgroundColor(p.bg); setPadding(dp(20), dp(6), dp(20), dp(12))
+            orientation = LinearLayout.VERTICAL; background = p.backdrop(); setPadding(dp(20), dp(6), dp(20), dp(12))
         }
         val top = LinearLayout(this).apply {
             gravity = Gravity.CENTER_VERTICAL
@@ -168,6 +168,13 @@ class NowPlayingActivity : BaseActivity() {
                 val mc = fut.get(); c = mc
                 mc.addListener(object : Player.Listener {
                     override fun onEvents(player: Player, events: Player.Events) { bind() }
+                    override fun onPlayerError(error: androidx.media3.common.PlaybackException) {
+                        // the normal player can't play this song (DTS, AC3, WMA, MIDI…): try the VLC engine
+                        val item = mc.currentMediaItem ?: return
+                        val u = item.localConfiguration?.uri ?: return
+                        mc.stop()
+                        startActivity(Intent(this@NowPlayingActivity, VlcActivity::class.java).setData(u).putExtra("title", item.mediaMetadata.title?.toString()))
+                    }
                 })
                 bind(); tick()
             } catch (e: Exception) {
@@ -526,17 +533,35 @@ class NowPlayingActivity : BaseActivity() {
             col.removeAllViews()
             val cur = mc.currentMediaItemIndex
             val n = mc.mediaItemCount
+            val shuf = mc.shuffleModeEnabled
             // With "repeat all" the songs before the current one come round again after the last one.
-            val wrap = mc.repeatMode == Player.REPEAT_MODE_ALL && !mc.shuffleModeEnabled
+            val wrap = mc.repeatMode == Player.REPEAT_MODE_ALL && !shuf
             val order = ArrayList<Int>()
-            for (i in cur until n) order.add(i)
-            if (wrap) for (i in 0 until cur) order.add(i)
-            title.text = if (wrap) "Up next  ·  looping $n songs" else "Up next  ·  ${n - cur} left"
+            if (shuf) {
+                // follow the real shuffle order, so "Up next" shows what will actually play
+                val tl = mc.currentTimeline
+                var i = cur
+                var guard = 0
+                while (i >= 0 && i < n && guard++ <= n) {
+                    order.add(i)
+                    val nx = tl.getNextWindowIndex(i, Player.REPEAT_MODE_OFF, true)
+                    if (nx == androidx.media3.common.C.INDEX_UNSET || order.contains(nx)) break
+                    i = nx
+                }
+            } else {
+                for (i in cur until n) order.add(i)
+                if (wrap) for (i in 0 until cur) order.add(i)
+            }
+            title.text = when {
+                shuf -> "Up next  ·  shuffled  ·  ${order.size - 1} left"
+                wrap -> "Up next  ·  looping $n songs"
+                else -> "Up next  ·  ${n - cur} left"
+            }
             for (pos in 0 until minOf(order.size, 100)) {
                 val i = order[pos]
                 val m = mc.getMediaItemAt(i).mediaMetadata
                 val now = pos == 0
-                val wrapped = i < cur
+                val wrapped = !shuf && i < cur
                 if (wrapped && pos == n - cur) {
                     col.addView(tv("Then repeats from the start", 12f, p.dim, 1).apply { setPadding(dp(14), dp(10), 0, dp(4)) })
                 }
@@ -552,7 +577,7 @@ class NowPlayingActivity : BaseActivity() {
                     addView(tv((m.artist ?: "").toString(), 12.5f, p.dim, 0, 1))
                 }
                 row.addView(t, LinearLayout.LayoutParams(0, -2, 1f))
-                if (!now) {
+                if (!now && !shuf) {
                     val lo = if (wrapped) 0 else cur + 1
                     val hi = if (wrapped) cur - 1 else n - 1
                     row.addView(ibtn(R.drawable.ic_chevron_down, p.dim, p.ripple, "Move up", 40, 9) {
@@ -561,6 +586,10 @@ class NowPlayingActivity : BaseActivity() {
                     row.addView(ibtn(R.drawable.ic_chevron_down, p.dim, p.ripple, "Move down", 40, 9) {
                         if (i + 1 <= hi) { mc.moveMediaItem(i, i + 1); rebuild() }
                     })
+                    row.addView(ibtn(R.drawable.ic_close, p.dim, p.ripple, "Remove from queue", 40, 10) {
+                        mc.removeMediaItem(i); if (mc.mediaItemCount == 0) d.dismiss() else rebuild()
+                    })
+                } else if (!now) {
                     row.addView(ibtn(R.drawable.ic_close, p.dim, p.ripple, "Remove from queue", 40, 10) {
                         mc.removeMediaItem(i); if (mc.mediaItemCount == 0) d.dismiss() else rebuild()
                     })

@@ -50,7 +50,7 @@ class DuplicatesActivity : BaseActivity() {
         delBtn = textBtn("Delete", 0xFFFFFFFF.toInt(), 0x33FFFFFF, 0xFFD94F4F.toInt()) { deleteSelected() }
         delWrap = FrameLayout(this).apply { visibility = View.GONE; setPadding(dp(16), dp(8), dp(16), dp(16)); addView(delBtn, FrameLayout.LayoutParams(-1, dp(50))) }
         val col = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL; setBackgroundColor(p.bg)
+            orientation = LinearLayout.VERTICAL; background = p.backdrop()
             addView(top, LinearLayout.LayoutParams(-1, dp(56)))
             addView(FrameLayout(this@DuplicatesActivity).apply {
                 addView(ScrollView(this@DuplicatesActivity).apply { isVerticalScrollBarEnabled = false; addView(body) })

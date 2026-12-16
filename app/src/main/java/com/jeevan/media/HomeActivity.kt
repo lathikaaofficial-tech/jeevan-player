@@ -24,7 +24,7 @@ class HomeActivity : BaseActivity() {
     override fun onCreate(b: Bundle?) {
         super.onCreate(b)
         val p = pal
-        host = FrameLayout(this).apply { setBackgroundColor(p.bg) }
+        host = FrameLayout(this).apply { background = p.backdrop() }
         content = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setPadding(0, dp(28), 0, dp(100))

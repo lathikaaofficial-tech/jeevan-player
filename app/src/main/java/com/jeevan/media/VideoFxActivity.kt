@@ -96,7 +96,7 @@ class VideoFxActivity : BaseActivity() {
         }
         busy = makeBusy()
         val page = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL; setBackgroundColor(p.bg)
+            orientation = LinearLayout.VERTICAL; background = p.backdrop()
             addView(top, LinearLayout.LayoutParams(-1, dp(56)))
             addView(preview, LinearLayout.LayoutParams(-1, (resources.displayMetrics.heightPixels * 0.30f).toInt()))
             addView(ScrollView(this@VideoFxActivity).apply { isVerticalScrollBarEnabled = false; addView(col) }, LinearLayout.LayoutParams(-1, 0, 1f))

@@ -44,3 +44,11 @@ Push to GitHub, open Actions > Build APK > Run workflow, then download the Jeeva
 - Home: On this day and Memories (from the dates your photos and videos were added).
 - Music: reverb added to the equalizer (bass boost, surround and custom EQ were already there). Vocal and music remover (offline, centre-channel method, no AI model).
 - Wi-Fi share: send and receive files with any nearby device through a browser, no internet needed (QR code included).
+
+## v1.13
+- **Themes**: Glass, Wooden, Retro, Neon, Sunset and Ocean added next to System / Light / Dark / AMOLED. Settings now shows a preview tile for each theme.
+- **Shuffle**: the playing song is always first in the shuffled order, so Up next shows exactly what will play. Shuffle and repeat are remembered between launches.
+- **Edit song** now writes title, artist, album and cover into the audio file itself (MP3, M4A, FLAC, OGG, WAV…), so other apps show the change. Android asks for permission once per edit.
+- **Photo grid**: pinch to change the grid. Spread to zoom in (down to 1 column), pinch to zoom out (up to 5 columns). Your place in the list is kept.
+- **Tabs**: swiping between All / Folders / Favorites / Trash now follows your finger, with a rubber-band at the ends and fling support. Tapping a chip uses the same slide.
+- **Formats**: any file ExoPlayer can't play is handed to the VLC engine automatically (AVI, WMV/ASF, Real, MXF, DVD/VCD/Blu-ray ISO, MPEG-PS/TS/PVA, DTS, AC3, WMA, MIDI, 4K/8K, 10-bit, HDR, 360°…). "Open with" now lists Jeevan Ai for all these extensions.

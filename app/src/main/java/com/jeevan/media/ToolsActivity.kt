@@ -140,7 +140,7 @@ class ToolsActivity : BaseActivity() {
             }, FrameLayout.LayoutParams(-2, -2, Gravity.CENTER))
         }
         val col = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL; setBackgroundColor(p.bg)
+            orientation = LinearLayout.VERTICAL; background = p.backdrop()
             addView(top, LinearLayout.LayoutParams(-1, dp(56)))
             addView(ScrollView(this@ToolsActivity).apply { isVerticalScrollBarEnabled = false; addView(content) }, LinearLayout.LayoutParams(-1, 0, 1f))
         }
