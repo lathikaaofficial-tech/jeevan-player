@@ -5,7 +5,6 @@ import android.graphics.Bitmap
 import android.net.Uri
 import org.jaudiotagger.audio.AudioFileIO
 import org.jaudiotagger.tag.FieldKey
-import org.jaudiotagger.tag.TagOptionSingleton
 import org.jaudiotagger.tag.images.ArtworkFactory
 import java.io.ByteArrayOutputStream
 import java.io.File
@@ -18,7 +17,6 @@ import java.io.File
 object TagWriter {
     /** Returns true when the file now carries the new tags. May throw SecurityException when Android wants the user's consent first. */
     fun write(c: Context, uri: Uri, fileName: String, title: String, artist: String, album: String, cover: Bitmap?, removeCover: Boolean): Boolean {
-        TagOptionSingleton.getInstance().setAndroid(true)
         val ext = fileName.substringAfterLast('.', "mp3")
         val tmp = File.createTempFile("tag", ".$ext", c.cacheDir)
         try {
