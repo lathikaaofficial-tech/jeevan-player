@@ -112,6 +112,27 @@ class SettingsActivity : BaseActivity() {
             if (i == selected) cell.addView(ico(R.drawable.ic_check, if (Color_lum(c)) 0xFF1B1530.toInt() else android.graphics.Color.WHITE, 22), FrameLayout.LayoutParams(dp(22), dp(22), Gravity.CENTER))
             row.addView(cell, LinearLayout.LayoutParams(0, dp(42), 1f).apply { setMargins(dp(5), 0, dp(5), 0) })
         }
+        // your own colour, from a hex code
+        val own = selected == Theme.accents.size
+        val custom = Theme.customAccent(this)
+        val cc = FrameLayout(this).apply {
+            background = if (own) ovalShape(custom) else android.graphics.drawable.GradientDrawable(
+                android.graphics.drawable.GradientDrawable.Orientation.TL_BR,
+                intArrayOf(0xFFFF5252.toInt(), 0xFFFFC107.toInt(), 0xFF4CAF50.toInt(), 0xFF2196F3.toInt(), 0xFF9C27B0.toInt())
+            ).apply { shape = android.graphics.drawable.GradientDrawable.OVAL }
+            isClickable = true; contentDescription = "Custom colour"
+            setOnClickListener {
+                askText("Custom accent colour", "Hex code, e.g. #FF5722", Theme.hexOf(custom), "Apply") { raw ->
+                    val v = Theme.parseHex(raw)
+                    if (v == null) toast("Use a hex code like #FF5722")
+                    else { Theme.set(this@SettingsActivity, "accent_custom", v); Theme.set(this@SettingsActivity, "accent", Theme.accents.size); recreate() }
+                }
+            }
+            pressable()
+            if (own) addView(ico(R.drawable.ic_check, if (Color_lum(custom)) 0xFF1B1530.toInt() else android.graphics.Color.WHITE, 22), FrameLayout.LayoutParams(dp(22), dp(22), Gravity.CENTER))
+            else addView(ico(R.drawable.ic_add, android.graphics.Color.WHITE, 22), FrameLayout.LayoutParams(dp(22), dp(22), Gravity.CENTER))
+        }
+        row.addView(cc, LinearLayout.LayoutParams(0, dp(42), 1f).apply { setMargins(dp(5), 0, dp(5), 0) })
         return row
     }
 
@@ -159,6 +180,9 @@ class SettingsActivity : BaseActivity() {
             addView(toggle("Find lyrics online", "Looks up lyrics from the song's name, singer and album. Only this text is sent, never your music.", sp.getBoolean("lyr_online", true)) {
                 Theme.set(this@SettingsActivity, "lyr_online", it)
             })
+            addView(toggle("Split singers by comma", "A song tagged \"Singer 1, Singer 2\" is listed under both singers. Turn off if a singer's own name has a comma.", sp.getBoolean("split_artists", true)) {
+                Theme.set(this@SettingsActivity, "split_artists", it)
+            })
             addView(label("Fade between songs", "Fades out at the end of a song and back in on the next. Gapless playback is already used where the file format allows."))
             val fs = listOf(0, 2, 4, 6, 8, 12)
             addView(segmented(fs.map { if (it == 0) "Off" else "$it s" }, fs.indexOf(sp.getInt("fade_s", 0)).coerceAtLeast(0)) {
@@ -197,7 +221,7 @@ class SettingsActivity : BaseActivity() {
         }
 
         card("About").apply {
-            addView(label("Jeevan Ai", "Version 1.12  ·  Music, gallery and video, works offline (lyrics lookup needs internet)"))
+            addView(label("Jeevan Ai", "Version 1.15  ·  Music, gallery and video, works offline (lyrics lookup needs internet)"))
         }
     }
 

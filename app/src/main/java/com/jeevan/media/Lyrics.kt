@@ -29,6 +29,25 @@ object Lyrics {
 
     private fun known(s: String) = s.isNotBlank() && !s.equals("Unknown artist", true) && !s.equals("Unknown album", true) && s != "<unknown>"
 
+    class Hit(val title: String, val artist: String, val durSec: Long, val result: Result)
+
+    /** Free-text search, e.g. just a song name. Blocking: call from a background thread. */
+    fun search(q: String): List<Hit> {
+        val body = get("https://lrclib.net/api/search?q=${enc(q)}") ?: return emptyList()
+        val out = ArrayList<Hit>()
+        try {
+            val arr = JSONArray(body)
+            for (i in 0 until arr.length()) {
+                val o = arr.getJSONObject(i)
+                val r = fromObj(o) ?: continue
+                out.add(Hit(o.optString("trackName", "?"), o.optString("artistName", ""), o.optDouble("duration", 0.0).toLong(), r))
+                if (out.size >= 15) break
+            }
+        } catch (e: Exception) { }
+        // synced lyrics first
+        return out.sortedByDescending { it.result.synced != null }
+    }
+
     /** Blocking. Call from a background thread. Returns null when nothing was found. */
     fun fetch(title: String, artist: String, album: String, durSec: Long): Result? {
         val a = if (known(artist)) artist else ""

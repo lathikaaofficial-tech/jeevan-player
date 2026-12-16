@@ -85,6 +85,8 @@ class NowPlayingActivity : BaseActivity() {
         art = ImageView(this).apply {
             scaleType = ImageView.ScaleType.CENTER_CROP; background = shape(p.surface2, dpf(28f)); clipRound(dpf(28f)); elevation = dpf(12f)
         }
+        art.isClickable = true
+        art.setOnClickListener { goToSheet() }
         val artWrap = FrameLayout(this)
         artWrap.addView(art, FrameLayout.LayoutParams(artSize, artSize, Gravity.CENTER))
         root.addView(artWrap, LinearLayout.LayoutParams(-1, artSize + dp(28)))
@@ -301,6 +303,31 @@ class NowPlayingActivity : BaseActivity() {
         }.start()
     }
 
+    /** Tap the cover: jump to this song's album, singer or folder in the Music screen. */
+    private fun goToSheet() {
+        val id = curId() ?: return
+        Thread {
+            val m = queryMedia(this, K_AUDIO).find { it.id == id }
+            runOnUiThread {
+                if (isFinishing) return@runOnUiThread
+                if (m == null) { toast("Song not found"); return@runOnUiThread }
+                val acts = ArrayList<Act>()
+                if (m.album.isNotBlank()) acts.add(Act(R.drawable.ic_music, "Go to album: ${m.album}") { goTo(1, m.album) })
+                for (a in Artists.split(m.artist, Artists.enabled(this)).filter { it.isNotBlank() })
+                    acts.add(Act(R.drawable.ic_person, "Go to singer: $a") { goTo(2, a) })
+                if (m.folder.isNotBlank()) acts.add(Act(R.drawable.ic_folder, "Go to folder: ${m.folder.trimEnd('/').substringAfterLast('/').ifEmpty { m.folder }}") { goTo(4, m.folder) })
+                if (acts.isEmpty()) toast("No album, singer or folder info") else sheet(m.label, "Go to", acts)
+            }
+        }.start()
+    }
+
+    private fun goTo(type: Int, key: String) {
+        val i = Intent(this, MainActivity::class.java).putExtra("go_type", type).putExtra("go_key", key)
+            .addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP)
+        startActivity(i)
+        finish()
+    }
+
     private fun lyricsSheet() {
         sheet("Lyrics", "", listOf(
             Act(R.drawable.ic_search, "Find lyrics online") {
@@ -310,9 +337,41 @@ class NowPlayingActivity : BaseActivity() {
                     fetchOnline(id, true)
                 }
             },
+            Act(R.drawable.ic_search, "Search by song name…") { searchLyricsByName() },
             Act(R.drawable.ic_lyrics, "Load a .lrc file") { pickLrc() },
             Act(R.drawable.ic_folder, "Lyrics folder (auto-match)") { pickLrcFolder() }
         ))
+    }
+
+    /** Type any song name (and singer) to search online, then choose the right match. */
+    private fun searchLyricsByName() {
+        val mc = c ?: return
+        val md = mc.mediaMetadata
+        val start = listOf(md.title?.toString().orEmpty(), md.artist?.toString().orEmpty()).filter { it.isNotBlank() && !it.equals("Unknown artist", true) }.joinToString(" ")
+        askText("Search lyrics", "Song name, singer…", start, "Search") { q ->
+            if (q.isBlank()) return@askText
+            toast("Searching…")
+            Thread {
+                val hits = Lyrics.search(q.trim())
+                runOnUiThread {
+                    if (isFinishing) return@runOnUiThread
+                    if (hits.isEmpty()) { toast("Nothing found. Try fewer words, or the song name only."); return@runOnUiThread }
+                    sheet("Pick the lyrics", "${hits.size} results for \"${q.trim()}\"", hits.map { h ->
+                        Act(if (h.result.synced != null) R.drawable.ic_lyrics else R.drawable.ic_info,
+                            "${h.title} · ${h.artist}" + (if (h.durSec > 0) "  (${fmtDur(h.durSec * 1000)})" else "") + (if (h.result.synced != null) "  · synced" else "")) { applyHit(h.result) }
+                    })
+                }
+            }.start()
+        }
+    }
+
+    private fun applyHit(r: Lyrics.Result) {
+        val id = curId() ?: return
+        prefs.edit().remove("lrc_$id").remove("lrcp_$id").apply()
+        if (r.synced != null) { prefs.edit().putString("lrc_$id", r.synced).apply(); lrc = parseLrc(r.synced); plain = "" }
+        else { prefs.edit().putString("lrcp_$id", r.plain).apply(); lrc = emptyList(); plain = r.plain ?: "" }
+        lyrStatus = ""
+        toast("Lyrics applied")
     }
 
     private fun showLyrics() {
@@ -353,8 +412,21 @@ class NowPlayingActivity : BaseActivity() {
                 if (u != null) open(Intent(this, VocalActivity::class.java).putExtra("uri", u.toString()).putExtra("name", (it0?.mediaMetadata?.title ?: "song").toString()))
             },
             Act(R.drawable.ic_equalizer, if (prefs.getBoolean("viz_on", false)) "Turn visualizer off" else "Turn visualizer on") { toggleViz() },
-            Act(R.drawable.ic_timer, "Sleep timer") { sleepSheet() }
+            Act(R.drawable.ic_timer, "Sleep timer") { sleepSheet() },
+            Act(R.drawable.ic_play, "Playback speed (${speedLabel(c?.playbackParameters?.speed ?: 1f)})") { speedSheet() }
         ))
+    }
+
+    private fun speedLabel(s: Float) = if (s == s.toInt().toFloat()) "${s.toInt()}x" else "${s}x"
+
+    /** Slow down or speed up the song. The pitch stays the same. */
+    private fun speedSheet() {
+        val mc = c ?: return
+        val opts = listOf(0.5f, 0.75f, 1f, 1.25f, 1.5f, 2f)
+        val cur = mc.playbackParameters.speed
+        sheet("Playback speed", "Pitch stays the same", opts.map { v ->
+            Act(R.drawable.ic_play, speedLabel(v), on = Math.abs(cur - v) < 0.01f) { mc.setPlaybackSpeed(v); toast("Speed ${speedLabel(v)}") }
+        })
     }
 
     private fun sleepSheet() {

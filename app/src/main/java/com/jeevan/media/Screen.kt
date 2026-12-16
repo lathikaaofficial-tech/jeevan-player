@@ -43,6 +43,40 @@ abstract class SectionActivity : BaseActivity() {
     abstract val emptyMsg: String
     open val searchable = true
 
+    /** Set by the Music screen: adds a button that plays what is on screen in random order. */
+    protected open val shuffleAction: (() -> Unit)? = null
+
+    // ---- sorting ----
+    private var sortIdx: Int
+        get() = getSharedPreferences("jm", 0).getInt("sort_$sec", 0)
+        set(v) { getSharedPreferences("jm", 0).edit().putInt("sort_$sec", v).apply() }
+
+    private fun sortNames(): List<String> = when (kind) {
+        K_IMAGE -> listOf("Newest first", "Oldest first")
+        K_VIDEO -> listOf("Default", "Name A–Z", "Name Z–A", "Newest first", "Oldest first", "Longest first", "Largest first")
+        else -> listOf("Default", "Name A–Z", "Name Z–A", "Artist A–Z", "Newest first", "Oldest first", "Longest first", "Shortest first")
+    }
+
+    protected fun sorted(l: List<Media>): List<Media> {
+        val names = sortNames()
+        return when (names.getOrElse(sortIdx) { names[0] }) {
+            "Oldest first" -> if (kind == K_IMAGE) l.reversed() else l.sortedBy { it.added }
+            "Name A–Z" -> l.sortedBy { it.label.lowercase() }
+            "Name Z–A" -> l.sortedByDescending { it.label.lowercase() }
+            "Artist A–Z" -> l.sortedWith(compareBy({ it.artist.lowercase() }, { it.label.lowercase() }))
+            "Newest first" -> if (kind == K_IMAGE) l else l.sortedByDescending { it.added }
+            "Longest first" -> l.sortedByDescending { it.dur }
+            "Shortest first" -> l.sortedBy { it.dur }
+            "Largest first" -> l.sortedByDescending { it.size }
+            else -> l
+        }
+    }
+
+    private fun sortSheet() {
+        val names = sortNames()
+        choose("Sort by", names, sortIdx.coerceIn(0, names.size - 1)) { i -> sortIdx = i; if (loaded) render() }
+    }
+
     protected lateinit var host: FrameLayout
     protected lateinit var bottom: FrameLayout
     protected lateinit var subtitle: TextView
@@ -105,6 +139,8 @@ abstract class SectionActivity : BaseActivity() {
         titleRow = LinearLayout(this).apply {
             gravity = Gravity.CENTER_VERTICAL; setPadding(dp(20), 0, dp(8), 0)
             addView(tcol, LinearLayout.LayoutParams(0, WRAP, 1f))
+            shuffleAction?.let { act -> addView(ibtn(R.drawable.ic_shuffle, p.text, p.ripple, "Shuffle play") { act() }) }
+            if (searchable) addView(ibtn(R.drawable.ic_tune, p.text, p.ripple, "Sort") { sortSheet() })
             if (searchable) addView(ibtn(R.drawable.ic_search, p.text, p.ripple, "Search") { toggleSearch() })
         }
         selCount = tv("", 16f, p.text, 2, 1)
@@ -380,7 +416,10 @@ abstract class SectionActivity : BaseActivity() {
         } else emptyBox.visibility = View.GONE
     }
 
-    protected fun showMedia(items: List<Media>, sig: String, more: ((Media) -> Unit)?) {
+    protected fun showMedia(raw: List<Media>, sig0: String, more: ((Media) -> Unit)?) {
+        val inTrashTab = sig0.startsWith("trash")
+        val items = if (inTrashTab) raw else sorted(raw)
+        val sig = if (inTrashTab) sig0 else "$sig0|s$sortIdx"
         shown = items; selectable = true
         val ad = list.adapter as? MediaRowAdapter
         if (ad != null && sig == lastSig) { ad.items = items; ad.notifyDataSetChanged() }
@@ -391,7 +430,10 @@ abstract class SectionActivity : BaseActivity() {
         onSelectionChanged()
     }
 
-    protected fun showPhotos(items: List<Media>, sig: String) {
+    protected fun showPhotos(raw: List<Media>, sig0: String) {
+        val inTrashTab = sig0.startsWith("trash")
+        val items = if (inTrashTab) raw else sorted(raw)
+        val sig = if (inTrashTab) sig0 else "$sig0|s$sortIdx"
         shown = items; selectable = true
         val ad = (list.adapter as? PhotoSectionAdapter)?.takeIf { it.cols == Theme.cols(this) }
         if (ad != null && sig == lastSig) { ad.items = items; ad.notifyDataSetChanged() }
@@ -435,9 +477,16 @@ abstract class SectionActivity : BaseActivity() {
             selCount.text = if (sel.ids.isEmpty()) "Select items" else "${sel.ids.size} selected"
             selIcons.removeAllViews()
             val items = selectedItems()
+            val selectAll = Act(R.drawable.ic_select_all, "Select all") { if (sel.ids.size >= shown.size) sel.clear() else sel.all(shown) }
+            val rest = if (items.isNotEmpty()) (if (inTrash()) trashActions(items) else selectionActions(items)) else emptyList()
+            // Select all and the danger action (Delete) always stay on screen; the other actions go behind "More" when there are many
+            val del = rest.lastOrNull { it.danger }
+            val others = rest.filter { it !== del }
             val acts = ArrayList<Act>()
-            acts.add(Act(R.drawable.ic_select_all, "Select all") { if (sel.ids.size >= shown.size) sel.clear() else sel.all(shown) })
-            if (items.isNotEmpty()) acts.addAll(if (inTrash()) trashActions(items) else selectionActions(items))
+            acts.add(selectAll)
+            if (others.size <= 2) acts.addAll(others)
+            else acts.add(Act(R.drawable.ic_more, "More") { sheet("${sel.ids.size} selected", "", others) })
+            if (del != null) acts.add(del)
             for (a in acts) {
                 selIcons.addView(ibtn(a.icon, if (a.danger) RED else pal.text, pal.ripple, a.label, 38, 9) { a.run() })
             }

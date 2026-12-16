@@ -52,3 +52,17 @@ Push to GitHub, open Actions > Build APK > Run workflow, then download the Jeeva
 - **Photo grid**: pinch to change the grid. Spread to zoom in (down to 1 column), pinch to zoom out (up to 5 columns). Your place in the list is kept.
 - **Tabs**: swiping between All / Folders / Favorites / Trash now follows your finger, with a rubber-band at the ends and fling support. Tapping a chip uses the same slide.
 - **Formats**: any file ExoPlayer can't play is handed to the VLC engine automatically (AVI, WMV/ASF, Real, MXF, DVD/VCD/Blu-ray ISO, MPEG-PS/TS/PVA, DTS, AC3, WMA, MIDI, 4K/8K, 10-bit, HDR, 360°…). "Open with" now lists Jeevan Ai for all these extensions.
+
+## v1.14
+- **Photo multi-select**: Delete is always visible in the selection bar. Other actions are behind a "More" button.
+- **Now playing**: tap the cover to go to the song's album, singer(s) or folder.
+- **Lyrics**: Lyrics > "Search by song name…" searches online by any name you type and lets you pick the match.
+- **Subtitles**: Subtitles > "Search subtitles online…" searches by movie name and language, then loads the one you pick.
+- **Accent colour**: the last swatch in Settings takes any hex code (e.g. #FF5722).
+- **Singers**: "Singer 1, Singer 2" is split, so the song shows under both. Switch off in Settings > Music playback.
+
+## v1.15
+- **New themes**: Forest, Sea, Manuscript (aged parchment with ruled lines), Royal (purple velvet with gold lattice), Midnight (starry sky) and Sakura. 16 themes in total.
+- **Sort** button on Music, Videos and Photos (name, artist, date, length, size). Your choice is remembered per screen.
+- **Shuffle play** button on the Music screen: plays what is on screen (or all songs) in random order.
+- **Playback speed** for music (0.5x to 2x, pitch unchanged) in the Now playing "More" menu.

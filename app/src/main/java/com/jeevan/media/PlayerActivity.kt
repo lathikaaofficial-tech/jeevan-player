@@ -488,6 +488,7 @@ class PlayerActivity : BaseActivity() {
             })
         }
         if (type == C.TRACK_TYPE_TEXT) acts.add(Act(R.drawable.ic_tune, "Subtitle style…") { subStyleSheet() })
+        if (type == C.TRACK_TYPE_TEXT) acts.add(Act(R.drawable.ic_search, "Search subtitles online…") { onlineSubs() })
         if (type == C.TRACK_TYPE_TEXT) acts.add(Act(R.drawable.ic_add, "Load subtitle file…") {
             startActivityForResult(Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("*/*"), 5)
         })
@@ -583,13 +584,54 @@ class PlayerActivity : BaseActivity() {
     override fun onResult(r: Int, res: Int, d: Intent?) {
         val uri: Uri = d?.data ?: return
         if (r != 5 || res != RESULT_OK) return
+        attachSubtitle(uri)
+    }
+
+    private fun attachSubtitle(uri: Uri) {
         val mime = if (uri.toString().endsWith(".vtt")) MimeTypes.TEXT_VTT else MimeTypes.APPLICATION_SUBRIP
         val sub = MediaItem.SubtitleConfiguration.Builder(uri).setMimeType(mime).setLanguage("en").setSelectionFlags(C.SELECTION_FLAG_DEFAULT).build()
         val i = player.currentMediaItemIndex; val pos = player.currentPosition
         val cur = player.currentMediaItem ?: return
+        val wasPlaying = player.isPlaying
         player.trackSelectionParameters = player.trackSelectionParameters.buildUpon().setTrackTypeDisabled(C.TRACK_TYPE_TEXT, false).build()
         player.replaceMediaItem(i, cur.buildUpon().setSubtitleConfigurations(listOf(sub)).build())
         player.seekTo(i, pos)
+        player.playWhenReady = wasPlaying || player.playWhenReady
+    }
+
+    // ---------- online subtitles ----------
+    private fun onlineSubs() {
+        val m = Shared.list.getOrNull(player.currentMediaItemIndex)
+        val start = Subtitles.guessName(m?.name ?: titleTv.text.toString())
+        askText("Search subtitles online", "Movie or episode name", start, "Search") { q ->
+            if (q.isBlank()) return@askText
+            val li = Subtitles.langCodes.indexOf(prefs.getString("sub_lang", "eng")).coerceAtLeast(0)
+            choose("Subtitle language", Subtitles.langNames, li) { idx ->
+                prefs.edit().putString("sub_lang", Subtitles.langCodes[idx]).apply()
+                toast("Searching…")
+                Thread {
+                    val hits = Subtitles.search(q.trim(), Subtitles.langCodes[idx])
+                    runOnUiThread {
+                        if (isFinishing) return@runOnUiThread
+                        if (hits.isEmpty()) { toast("No subtitles found. Try the plain movie name, or another language."); return@runOnUiThread }
+                        sheet("Pick a subtitle", "${hits.size} results · most downloaded first",
+                            hits.map { h -> Act(R.drawable.ic_subtitles, "${h.file.substringBeforeLast('.')}  ·  ${h.downloads}↓") { fetchSub(h) } })
+                    }
+                }.start()
+            }
+        }
+    }
+
+    private fun fetchSub(h: Subtitles.Hit) {
+        toast("Downloading…")
+        Thread {
+            val f = Subtitles.download(this, h)
+            runOnUiThread {
+                if (isFinishing) return@runOnUiThread
+                if (f == null) toast("Couldn't download that one. Try another.")
+                else { attachSubtitle(Uri.fromFile(f)); toast("Subtitles loaded") }
+            }
+        }.start()
     }
 
     // ---------- picture in picture & lifecycle ----------

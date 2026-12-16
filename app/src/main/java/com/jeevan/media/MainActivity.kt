@@ -32,6 +32,36 @@ class MainActivity : SectionActivity() {
     private var ticking = false
     private var drillType = 0 // 1 album, 2 artist, 3 playlist
     private var drillKey = ""
+    override val shuffleAction: (() -> Unit)? get() = { shufflePlay() }
+
+    /** Plays the songs on screen (or all songs, on the Albums / Artists / Folders lists) in random order. */
+    private fun shufflePlay() {
+        val onSongList = drill != null || tabs.getOrNull(tab) in setOf("Songs", "Favorites")
+        val l = if (onSongList && shown.isNotEmpty()) shown else all
+        if (l.isEmpty()) { toast("No songs to play"); return }
+        val items = l.map { mediaItemOf(it, this) }
+        val c = ctl ?: run { toast("Player is starting, try again"); return }
+        c.shuffleModeEnabled = true
+        c.setMediaItems(items, l.indices.random(), 0L)
+        c.prepare(); c.play()
+        toast("Shuffling ${l.size} songs")
+    }
+
+    private var goType = 0
+    private var goKey = ""
+
+    private fun readGo(i: android.content.Intent?) {
+        val t = i?.getIntExtra("go_type", 0) ?: 0
+        val k = i?.getStringExtra("go_key")
+        if (t != 0 && k != null) { goType = t; goKey = k; i.removeExtra("go_type") }
+    }
+
+    override fun onNewIntent(intent: android.content.Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        readGo(intent)
+        if (loaded && goType != 0) render()
+    }
 
     private lateinit var miniCard: FrameLayout
     private lateinit var miniArt: ImageView
@@ -41,16 +71,24 @@ class MainActivity : SectionActivity() {
     private lateinit var miniProg: View
 
     // ---------- rendering ----------
+    override fun onCreate(b: Bundle?) { super.onCreate(b); readGo(intent) }
+
     override fun render() {
         if (!loaded) return
         val names = ArrayList<String>(listOf("Songs", "Albums", "Artists", "Folders", "Playlists", "Favorites"))
         if (hasTrash) names.add("Trash")
         if (tabs != names) applyTabs(names)
+        if (goType != 0) {
+            // opened from the song screen: jump straight to that album, singer or folder
+            tab = when (goType) { 1 -> 1; 2 -> 2; else -> 3 }
+            drillType = goType; drillKey = goKey; drill = goKey; goType = 0
+            sel.clear(); applyTabs(names)
+        }
         val name = tabs[tab]
         if (drill != null) {
             val l = when (drillType) {
                 1 -> all.filter { it.album == drillKey }
-                2 -> all.filter { it.artist == drillKey }
+                2 -> { val on = Artists.enabled(this); all.filter { drillKey in Artists.split(it.artist, on) } }
                 4 -> all.filter { it.folder == drillKey }
                 5 -> smart(drillKey)
                 else -> store.ids(drillKey).mapNotNull { id -> all.find { it.id == id } }
@@ -72,9 +110,12 @@ class MainActivity : SectionActivity() {
                 showRows(rows, "albums$query", { i -> openDrill(1, keys[i]) })
             }
             "Artists" -> {
-                val keys = all.map { it.artist }.distinct().sorted().filter { query.isEmpty() || it.lowercase().contains(query) }
+                val on = Artists.enabled(this)
+                val counts = java.util.TreeMap<String, Int>()
+                for (m in all) for (a in Artists.split(m.artist, on)) counts[a] = (counts[a] ?: 0) + 1
+                val keys = counts.keys.filter { query.isEmpty() || it.lowercase().contains(query) }
                 refreshSubtitle("${keys.size} artists")
-                val rows = keys.map { k -> Row(k, "${all.count { it.artist == k }} songs", icon = R.drawable.ic_person) }
+                val rows = keys.map { k -> Row(k, "${counts[k]} songs", icon = R.drawable.ic_person) }
                 showRows(rows, "artists$query", { i -> openDrill(2, keys[i]) })
             }
             "Folders" -> {
