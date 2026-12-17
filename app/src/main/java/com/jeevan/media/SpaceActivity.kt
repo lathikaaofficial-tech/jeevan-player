@@ -66,7 +66,7 @@ class SpaceActivity : BaseActivity() {
             setOnItemClickListener { _, _, i, _ ->
                 val id = rows[i].m.id
                 if (!chosen.remove(id)) chosen.add(id)
-                adapter.notifyDataSetChanged(); updateBar()
+                this@SpaceActivity.adapter.notifyDataSetChanged(); updateBar()
             }
         }
         empty = tv("", 14f, p.dim).apply { gravity = Gravity.CENTER; setPadding(dp(32), dp(48), dp(32), 0) }
