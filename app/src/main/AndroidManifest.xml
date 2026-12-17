@@ -7,6 +7,7 @@
     <uses-permission android:name="android.permission.WRITE_EXTERNAL_STORAGE" android:maxSdkVersion="28"/>
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS"/>
     <uses-permission android:name="android.permission.INTERNET"/>
+    <uses-permission android:name="android.permission.MANAGE_EXTERNAL_STORAGE"/>
     <uses-permission android:name="android.permission.WRITE_SETTINGS"/>
     <uses-permission android:name="android.permission.RECORD_AUDIO"/>
     <uses-permission android:name="android.permission.ACCESS_MEDIA_LOCATION"/>
@@ -206,6 +207,9 @@
         <activity android:name=".VaultActivity" android:exported="false" android:excludeFromRecents="true"/>
         <activity android:name=".DuplicatesActivity" android:exported="false"/>
         <activity android:name=".SettingsActivity" android:exported="false"/>
+        <activity android:name=".SpaceActivity" android:exported="false"/>
+        <activity android:name=".SearchActivity" android:exported="false" android:windowSoftInputMode="stateVisible|adjustResize"/>
+        <activity android:name=".LockActivity" android:exported="false" android:excludeFromRecents="true"/>
         <activity android:name=".VlcActivity" android:exported="false"
             android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout|keyboardHidden"/>
         <activity android:name=".NowPlayingActivity" android:exported="false"/>

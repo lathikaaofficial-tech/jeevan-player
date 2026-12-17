@@ -80,3 +80,12 @@ Push to GitHub, open Actions > Build APK > Run workflow, then download the Jeeva
 - **Set as ringtone, notification or alarm** (Android asks once to allow changing system settings).
 - **Skip silence** (Settings > Music playback).
 - **Hide screenshots** from the main Photos list (Settings > Photos).
+
+## v1.18
+- **App lock** (Settings > Privacy): asks for your vault PIN (or fingerprint) when you open the app, and again after the time you choose. Also hides the app in Recent apps.
+- **Search everything**: a search bar on Home looks through songs, videos and photos by name, singer, album or folder. Tap a result to play or open it.
+
+## v1.19
+- **Delete without asking each time**: the first time you delete, Jeevan Ai asks once for "All files access". After that, moving to trash, restoring, deleting forever, renaming and editing song info happen with no Android pop-up. Switch it on or off in Settings > Deleting and editing.
+- **Free up space** (Home): lists the 150 biggest videos, photos and songs. Tap to choose, then delete.
+- **Duplicate songs** (Home): finds songs with the same title, singer and length so you can remove extra copies. Nothing is chosen for you.

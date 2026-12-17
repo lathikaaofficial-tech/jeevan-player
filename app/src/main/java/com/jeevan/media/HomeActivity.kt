@@ -117,7 +117,24 @@ class HomeActivity : BaseActivity() {
         content.addView(tv("Home", 28f, p.text, 2, 1).apply { setPadding(dp(24), 0, dp(24), 0); isClickable = true; setOnClickListener { openSettings() } })
         content.addView(tv("${songs.size} songs  ·  ${videos.size} videos  ·  ${photos.size} photos", 13f, p.dim, 0, 1).apply { setPadding(dp(24), dp(2), dp(24), dp(14)) })
 
+        content.addView(LinearLayout(this).apply {
+            gravity = Gravity.CENTER_VERTICAL; setPadding(dp(18), 0, dp(18), 0); isClickable = true
+            background = rbg(p.surface, dpf(26f), p.ripple, p.edge)
+            addView(ico(R.drawable.ic_search, p.dim, 20), LinearLayout.LayoutParams(dp(20), dp(20)))
+            addView(tv("Search songs, videos and photos", 14.5f, p.dim).apply { setPadding(dp(12), 0, 0, 0) })
+            setOnClickListener { open(Intent(this@HomeActivity, SearchActivity::class.java)) }
+        }, LinearLayout.LayoutParams(-1, dp(48)).apply { setMargins(dp(16), 0, dp(16), dp(14)) })
+
         content.addView(storageCard(songs, videos, photos), LinearLayout.LayoutParams(-1, -2).apply { setMargins(dp(16), 0, dp(16), 0) })
+        content.addView(LinearLayout(this).apply {
+            fun chip(label: String, mode: String) = tv(label, 14f, p.text, 1).apply {
+                gravity = Gravity.CENTER; isClickable = true
+                background = rbg(p.surface, dpf(24f), p.ripple, p.edge)
+                setOnClickListener { open(Intent(this@HomeActivity, SpaceActivity::class.java).putExtra("mode", mode)) }
+            }
+            addView(chip("Free up space", "large"), LinearLayout.LayoutParams(0, dp(46), 1f).apply { marginEnd = dp(6) })
+            addView(chip("Duplicate songs", "dups"), LinearLayout.LayoutParams(0, dp(46), 1f).apply { marginStart = dp(6) })
+        }, LinearLayout.LayoutParams(-1, -2).apply { setMargins(dp(16), dp(10), dp(16), 0) })
 
         // Jump-in cards
         val jump = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }

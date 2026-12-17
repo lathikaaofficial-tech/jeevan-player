@@ -101,6 +101,7 @@ class SettingsActivity : BaseActivity() {
     }
 
     override fun onResult(r: Int, res: Int, d: Intent?) {
+        if (r == 31 || r == 32) { recreate(); return }
         val uri = d?.data ?: return
         if (res != RESULT_OK) return
         if (r == 21) writeBackup(uri) else if (r == 22) readBackup(uri)
@@ -283,6 +284,28 @@ class SettingsActivity : BaseActivity() {
                 LinearLayout.LayoutParams(-1, dp(46)).apply { topMargin = dp(4) })
         }
 
+        card("Deleting and editing").apply {
+            addView(toggle("Delete without asking each time", "Allows \"All files access\" so Android stops asking you to confirm every delete, restore or edit. Turn off to go back to Android's own confirmations.", canManageFiles()) {
+                try {
+                    startActivityForResult(Intent(android.provider.Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION, android.net.Uri.parse("package:$packageName")), 32)
+                } catch (e: Exception) { toast("Open Settings > Apps > Jeevan Ai > All files access") }
+            })
+        }
+
+        card("Privacy").apply {
+            addView(toggle("Lock Jeevan Ai", "Asks for a PIN (or fingerprint) when you open the app. It uses the same PIN as your private vault. Also hides the app in Recent apps and blocks screenshots.", AppLock.enabled(this@SettingsActivity)) { on ->
+                if (on) {
+                    if (Vault.hasPin(this@SettingsActivity)) { AppLock.setEnabled(this@SettingsActivity, true); AppLock.unlocked = true; recreate() }
+                    else startActivityForResult(Intent(this@SettingsActivity, LockActivity::class.java).putExtra("setup", true), 31)
+                } else { AppLock.setEnabled(this@SettingsActivity, false); recreate() }
+            })
+            addView(label("Lock again after being away for"))
+            val secs = listOf(5, 30, 120, 600)
+            addView(segmented(listOf("5 sec", "30 sec", "2 min", "10 min"), secs.indexOf(AppLock.delaySec(this@SettingsActivity)).coerceAtLeast(1)) { i ->
+                Theme.set(this@SettingsActivity, "lock_delay", secs[i])
+            })
+        }
+
         card("Backup and restore").apply {
             addView(label("Keep your setup safe", "Saves settings, playlists, favorites, play counts and lyrics into one file you can keep or move to another phone. Photos and songs are not included."))
             addView(textBtn("Save backup file", p.onAccent, p.ripple, p.accent) { startActivityForResult(
@@ -294,7 +317,7 @@ class SettingsActivity : BaseActivity() {
         }
 
         card("About").apply {
-            addView(label("Jeevan Ai", "Version 1.17  ·  Music, gallery and video, works offline (lyrics lookup needs internet)"))
+            addView(label("Jeevan Ai", "Version 1.19  ·  Music, gallery and video, works offline (lyrics lookup needs internet)"))
         }
     }
 

@@ -257,6 +257,7 @@ object Art {
 }
 
 const val RC_OP = 4242
+const val RC_ALLFILES = 4243
 
 /**
  * Base for every screen: applies the theme, handles storage permission, and offers the
@@ -381,7 +382,12 @@ abstract class BaseActivity : Activity() {
         pal = Theme.pal(this)
         stamp = Theme.stamp(this)
         applyBars(pal)
+        // with the app lock on, hide the app in Recent apps and block screenshots
+        if (AppLock.enabled(this)) window.setFlags(android.view.WindowManager.LayoutParams.FLAG_SECURE, android.view.WindowManager.LayoutParams.FLAG_SECURE)
     }
+
+    override fun onStart() { super.onStart(); AppLock.onStart(this) }
+    override fun onStop() { super.onStop(); AppLock.onStop() }
 
     override fun onResume() {
         super.onResume()
@@ -428,6 +434,11 @@ abstract class BaseActivity : Activity() {
     // ---- system confirmation round trip ----
     @Deprecated("Deprecated in Java")
     override fun onActivityResult(r: Int, res: Int, d: Intent?) {
+        if (r == RC_ALLFILES) {
+            val again = afterAccess; afterAccess = null
+            again?.invoke()
+            return
+        }
         if (r == RC_OP) {
             val ok = pendingOk; pendingOk = null
             if (res == RESULT_OK) ok?.invoke()
@@ -436,6 +447,44 @@ abstract class BaseActivity : Activity() {
         super.onActivityResult(r, res, d)
         onResult(r, res, d)
     }
+
+    private var afterAccess: (() -> Unit)? = null
+
+    /** True when the user allowed "All files access", so media can be deleted, restored and edited without a pop-up each time. */
+    fun canManageFiles() = Build.VERSION.SDK_INT >= 30 && android.os.Environment.isExternalStorageManager()
+
+    /**
+     * Asks once for "All files access". Returns true when it showed the question (and will run [retry] afterwards),
+     * false when there is nothing to ask (already allowed, older Android, or the question was shown before).
+     */
+    private fun offerAccess(retry: () -> Unit): Boolean {
+        val sp = getSharedPreferences("jm", 0)
+        if (Build.VERSION.SDK_INT < 30 || canManageFiles() || sp.getBoolean("allfiles_asked", false)) return false
+        sp.edit().putBoolean("allfiles_asked", true).apply()
+        confirm("Delete without asking every time",
+            "Android asks you to confirm every delete. Allow \"All files access\" once, and Jeevan Ai can move to trash, restore and edit your photos, videos and songs directly. You can turn it off any time in Settings.",
+            "Allow") {
+            afterAccess = retry
+            try { startActivityForResult(Intent(android.provider.Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION, Uri.parse("package:$packageName")), RC_ALLFILES) }
+            catch (e: Exception) { afterAccess = null; retry() }
+        }
+        return true
+    }
+
+    @android.annotation.SuppressLint("NewApi")
+    private fun matchAll() = Bundle().apply { putInt(MediaStore.QUERY_ARG_MATCH_TRASHED, MediaStore.MATCH_INCLUDE) }
+
+    /** Moves to / restores from trash with no pop-up. False if it didn't work, so the normal way can be used. */
+    @android.annotation.SuppressLint("NewApi")
+    private fun directTrash(uris: List<Uri>, trash: Boolean): Boolean = try {
+        val v = ContentValues().apply { put(MediaStore.MediaColumns.IS_TRASHED, if (trash) 1 else 0) }
+        uris.sumOf { contentResolver.update(it, v, matchAll()) } > 0
+    } catch (e: Exception) { false }
+
+    @android.annotation.SuppressLint("NewApi")
+    private fun directErase(uris: List<Uri>): Boolean = try {
+        uris.sumOf { contentResolver.delete(it, matchAll()) } > 0
+    } catch (e: Exception) { false }
 
     private fun launch(pi: PendingIntent?, onOk: () -> Unit) {
         if (pi == null) return
@@ -460,18 +509,25 @@ abstract class BaseActivity : Activity() {
     fun trashItems(items: List<Media>, done: () -> Unit) {
         if (items.isEmpty() || foreign(items)) return
         val uris = items.map { it.uri }
+        if (canManageFiles() && directTrash(uris, true)) { done(); return }
+        if (offerAccess { trashItems(items, done) }) return
         if (Build.VERSION.SDK_INT >= 30) launch(MediaStore.createTrashRequest(contentResolver, uris, true), done)
         else legacyDelete(uris, done)
     }
 
     fun restoreItems(items: List<Media>, done: () -> Unit) {
         if (items.isEmpty() || Build.VERSION.SDK_INT < 30) return
-        launch(MediaStore.createTrashRequest(contentResolver, items.map { it.uri }, false), done)
+        val uris = items.map { it.uri }
+        if (canManageFiles() && directTrash(uris, false)) { done(); return }
+        if (offerAccess { restoreItems(items, done) }) return
+        launch(MediaStore.createTrashRequest(contentResolver, uris, false), done)
     }
 
     fun eraseItems(items: List<Media>, done: () -> Unit) {
         if (items.isEmpty() || foreign(items)) return
         val uris = items.map { it.uri }
+        if (canManageFiles() && directErase(uris)) { done(); return }
+        if (offerAccess { eraseItems(items, done) }) return
         if (Build.VERSION.SDK_INT >= 30) launch(MediaStore.createDeleteRequest(contentResolver, uris), done)
         else legacyDelete(uris, done)
     }
@@ -501,7 +557,7 @@ abstract class BaseActivity : Activity() {
                 if (ua != null) launch(ua) { doUpdate() } else toast("Couldn't change this file")
             }
         }
-        if (Build.VERSION.SDK_INT >= 30) launch(MediaStore.createWriteRequest(contentResolver, listOf(m.uri))) { doUpdate() } else doUpdate()
+        if (Build.VERSION.SDK_INT >= 30 && !canManageFiles()) launch(MediaStore.createWriteRequest(contentResolver, listOf(m.uri))) { doUpdate() } else doUpdate()
     }
 
     /**
@@ -534,7 +590,7 @@ abstract class BaseActivity : Activity() {
                 }
             }.start()
         }
-        if (Build.VERSION.SDK_INT >= 30) launch(MediaStore.createWriteRequest(contentResolver, listOf(m.uri))) { go() } else go()
+        if (Build.VERSION.SDK_INT >= 30 && !canManageFiles()) launch(MediaStore.createWriteRequest(contentResolver, listOf(m.uri))) { go() } else go()
     }
 
     /** Asks the system to re-read the file so album art and tags refresh everywhere. */
@@ -560,7 +616,7 @@ abstract class BaseActivity : Activity() {
             done(n)
         }
         if (items.isEmpty()) return
-        if (Build.VERSION.SDK_INT >= 30) launch(MediaStore.createWriteRequest(contentResolver, items.map { it.uri })) { go() } else go()
+        if (Build.VERSION.SDK_INT >= 30 && !canManageFiles()) launch(MediaStore.createWriteRequest(contentResolver, items.map { it.uri })) { go() } else go()
     }
 
     fun renameItem(m: Media, newName: String, done: () -> Unit) {
