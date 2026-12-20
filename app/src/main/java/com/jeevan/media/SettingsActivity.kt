@@ -238,6 +238,9 @@ class SettingsActivity : BaseActivity() {
             addView(toggle("Find lyrics online", "Looks up lyrics from the song's name, singer and album. Only this text is sent, never your music.", sp.getBoolean("lyr_online", true)) {
                 Theme.set(this@SettingsActivity, "lyr_online", it)
             })
+            addView(toggle("English lyrics first", "When a song has several lyrics online, pick the English one. If there is none, the best match in any language is used.", sp.getBoolean("lyr_english", true)) {
+                Theme.set(this@SettingsActivity, "lyr_english", it)
+            })
             addView(toggle("Skip silence", "Jumps over long quiet parts in songs and podcasts.", sp.getBoolean("skip_silence", false)) {
                 Theme.set(this@SettingsActivity, "skip_silence", it)
             })

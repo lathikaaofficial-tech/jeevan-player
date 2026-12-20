@@ -291,7 +291,7 @@ class NowPlayingActivity : BaseActivity() {
         if (title.isBlank()) return
         lyrStatus = "Searching for lyrics online…"
         Thread {
-            val r = Lyrics.fetch(title, artist, album, dur)
+            val r = Lyrics.fetch(title, artist, album, dur, prefs.getBoolean("lyr_english", true))
             runOnUiThread {
                 if (isFinishing || lastId != id.toString()) return@runOnUiThread
                 when {
@@ -352,7 +352,7 @@ class NowPlayingActivity : BaseActivity() {
             if (q.isBlank()) return@askText
             toast("Searching…")
             Thread {
-                val hits = Lyrics.search(q.trim())
+                val hits = Lyrics.search(q.trim(), prefs.getBoolean("lyr_english", true))
                 runOnUiThread {
                     if (isFinishing) return@runOnUiThread
                     if (hits.isEmpty()) { toast("Nothing found. Try fewer words, or the song name only."); return@runOnUiThread }

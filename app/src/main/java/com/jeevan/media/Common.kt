@@ -197,6 +197,12 @@ class Selection(val changed: () -> Unit) {
     fun start() { on = true; changed() }
     fun all(list: List<Media>) { ids.clear(); list.forEach { ids.add(it.id) }; on = true; changed() }
     fun clear() { ids.clear(); on = false; changed() }
+    /** Ticks or un-ticks many songs at once (used when whole albums, artists or folders are chosen). */
+    fun setMany(list: Collection<Long>, tick: Boolean) {
+        if (tick) { ids.addAll(list); on = true } else ids.removeAll(list.toSet())
+        if (ids.isEmpty()) on = false
+        changed()
+    }
 }
 
 /** Cover picked by the user for a song (saved inside the app). */
@@ -602,6 +608,45 @@ abstract class BaseActivity : Activity() {
         } catch (e: Exception) { }
     }
 
+    /**
+     * Writes a new artist text into many songs. The file itself is changed when Android allows it (through a temporary copy,
+     * so a failure never damages the original); otherwise the new text is kept inside Jeevan Ai only.
+     * [done] gets (songs written into the file, songs kept in the app only).
+     */
+    fun writeArtists(changes: List<Pair<Media, String>>, onStart: () -> Unit = {}, done: (Int, Int) -> Unit) {
+        if (changes.isEmpty()) { done(0, 0); return }
+        val store = Store(this)
+        fun go() {
+            onStart()
+            Thread {
+                var inFile = 0; var inApp = 0
+                for ((m, artist) in changes) {
+                    var ok = false
+                    if (m.uri.authority == "media") {
+                        try { ok = TagWriter.write(this, m.uri, m.name, m.title, artist, m.album, null, false) }
+                        catch (e: SecurityException) { ok = false }
+                    }
+                    if (ok) {
+                        inFile++
+                        try {
+                            contentResolver.update(m.uri, ContentValues().apply { put(MediaStore.Audio.Media.ARTIST, artist) }, null, null)
+                        } catch (e: Exception) { }
+                        store.clearMeta(m.id)
+                        rescan(m)
+                    } else {
+                        inApp++
+                        if (artist.isEmpty()) store.clearMeta(m.id) else store.setMeta(m.id, m.title, artist, m.album)
+                    }
+                }
+                runOnUiThread { done(inFile, inApp) }
+            }.start()
+        }
+        if (Build.VERSION.SDK_INT >= 30 && !canManageFiles()) {
+            val uris = changes.map { it.first.uri }.filter { it.authority == "media" }
+            if (uris.isEmpty()) go() else launch(MediaStore.createWriteRequest(contentResolver, uris)) { go() }
+        } else go()
+    }
+
     /** Renames many items to "prefix_001.ext", "prefix_002.ext"… with a single permission prompt. */
     fun renameMany(items: List<Media>, prefix: String, done: (Int) -> Unit) {
         fun go() {
@@ -968,6 +1013,10 @@ class RowAdapter(
     val a: BaseActivity, var rows: List<Row>, val ld: ImageLoader, var onMore: ((Int) -> Unit)? = null,
     var onClick: (Int) -> Unit = {}
 ) : BaseAdapter() {
+    /** Set for lists whose rows can be ticked (albums, artists, folders). */
+    var onLongPick: ((Int) -> Unit)? = null
+    var isChecked: ((Int) -> Boolean)? = null
+    var picking: () -> Boolean = { false }
     private val p = a.pal
 
     private class H(val row: LinearLayout, val img: ImageView, val t: TextView, val s: TextView, val more: ImageView)
@@ -1007,8 +1056,12 @@ class RowAdapter(
         h.row.setOnClickListener { onClick(i) }
         h.row.setOnLongClickListener {
             val om = onMore
-            if (om != null) { it.performHapticFeedback(android.view.HapticFeedbackConstants.LONG_PRESS); om(i); true } else false
+            val lp = onLongPick
+            if (lp != null) { it.performHapticFeedback(android.view.HapticFeedbackConstants.LONG_PRESS); lp(i); true }
+            else if (om != null) { it.performHapticFeedback(android.view.HapticFeedbackConstants.LONG_PRESS); om(i); true } else false
         }
+        val checked = isChecked?.invoke(i) == true
+        h.row.background = rbg(if (checked) p.tint(0x33) else 0, 0f, p.ripple)
         when {
             r.songId != 0L -> Art.load(a, h.img, r.songId, r.albumId, ld, p.dim)
             r.art != null -> { h.img.setPadding(0, 0, 0, 0); h.img.clearColorFilter(); h.img.scaleType = ImageView.ScaleType.CENTER_CROP; h.img.load(r.art, ld) }

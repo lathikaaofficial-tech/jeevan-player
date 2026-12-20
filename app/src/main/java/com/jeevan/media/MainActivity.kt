@@ -107,7 +107,7 @@ class MainActivity : SectionActivity() {
                 val keys = all.map { it.album }.distinct().sorted().filter { query.isEmpty() || it.lowercase().contains(query) }
                 refreshSubtitle("${keys.size} albums")
                 val rows = keys.map { k -> val f = all.first { it.album == k }; Row(k, "${all.count { it.album == k }} songs", songId = f.id, albumId = f.albumId) }
-                showRows(rows, "albums$query", { i -> openDrill(1, keys[i]) })
+                showRows(rows, "albums$query", { i -> openDrill(1, keys[i]) }, null, { i -> all.filter { it.album == keys[i] } })
             }
             "Artists" -> {
                 val on = Artists.enabled(this)
@@ -116,7 +116,7 @@ class MainActivity : SectionActivity() {
                 val keys = counts.keys.filter { query.isEmpty() || it.lowercase().contains(query) }
                 refreshSubtitle("${keys.size} artists")
                 val rows = keys.map { k -> Row(k, "${counts[k]} songs", icon = R.drawable.ic_person) }
-                showRows(rows, "artists$query", { i -> openDrill(2, keys[i]) })
+                showRows(rows, "artists$query", { i -> openDrill(2, keys[i]) }, null, { i -> all.filter { m -> Artists.split(m.artist, on).contains(keys[i]) } })
             }
             "Folders" -> {
                 val keys = all.map { it.folder }.distinct().sorted().filter { query.isEmpty() || it.lowercase().contains(query) }
@@ -124,7 +124,7 @@ class MainActivity : SectionActivity() {
                 val rows = keys.map { k ->
                     Row(k.substringAfterLast('/').ifEmpty { "Other" }, "${all.count { it.folder == k }} songs  ·  ${k.ifEmpty { "Unknown location" }}", icon = R.drawable.ic_folder)
                 }
-                showRows(rows, "folders$query", { i -> openDrill(4, keys[i]) })
+                showRows(rows, "folders$query", { i -> openDrill(4, keys[i]) }, null, { i -> all.filter { it.folder == keys[i] } })
             }
             "Playlists" -> {
                 val pls = store.names()
@@ -249,12 +249,21 @@ class MainActivity : SectionActivity() {
         a.add(Act(R.drawable.ic_playlist_add, "Add to playlist") { addToPlaylist(items) })
         a.add(favAct(items))
         if (items.size == 1) a.add(Act(R.drawable.ic_edit, "Edit") { editInfo(items[0]) })
+        a.add(Act(R.drawable.ic_person, "Fix artists online") { fixArtists(items) })
         a.add(Act(R.drawable.ic_share, "Share") { shareMedia(items, K_AUDIO) })
         if (drill != null && drillType == 3) a.add(Act(R.drawable.ic_close, "Remove from playlist") {
             store.remove(drillKey, items.map { it.id }.toSet()); sel.clear(); render()
         })
         a.add(Act(R.drawable.ic_delete, "Delete", true) { deleteItems(items) })
         return a
+    }
+
+    /** Looks up music director and singers online for the chosen songs, then shows what would change before anything is saved. */
+    private fun fixArtists(items: List<Media>) {
+        if (items.isEmpty()) return
+        val ids = items.map { it.id }.toLongArray()
+        sel.clear()
+        open(Intent(this, ArtistSyncActivity::class.java).putExtra("ids", ids))
     }
 
     private fun vocal(m: Media) {

@@ -116,12 +116,24 @@ class VlcActivity : BaseActivity() {
                 MediaPlayer.Event.LengthChanged -> tot.text = fmtDur(e.lengthChanged)
                 MediaPlayer.Event.Playing -> { playBtn.setImageResource(R.drawable.ic_pause); scheduleHide(true) }
                 MediaPlayer.Event.Paused, MediaPlayer.Event.Stopped -> { playBtn.setImageResource(R.drawable.ic_play); scheduleHide(false) }
+                MediaPlayer.Event.ESAdded -> pickEnglishSubtitle()
                 MediaPlayer.Event.EndReached -> finish()
                 MediaPlayer.Event.EncounteredError -> { toast("This file can't be played"); finish() }
             }
         }
         player.play()
         scheduleHide(true)
+    }
+
+    private var subPicked = false
+
+    /** Turns on the English subtitle track as soon as the file reports its tracks (once per video). */
+    private fun pickEnglishSubtitle() {
+        if (subPicked) return
+        val p = mp ?: return
+        val t = p.spuTracks?.firstOrNull { it.id >= 0 && Regex("\\beng(lish)?\\b|\\ben\\b", RegexOption.IGNORE_CASE).containsMatchIn(it.name ?: "") } ?: return
+        subPicked = true
+        p.spuTrack = t.id
     }
 
     private fun toggle() { mp?.let { if (it.isPlaying) it.pause() else it.play() } }

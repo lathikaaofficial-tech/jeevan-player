@@ -29,10 +29,12 @@ object Lyrics {
 
     private fun known(s: String) = s.isNotBlank() && !s.equals("Unknown artist", true) && !s.equals("Unknown album", true) && s != "<unknown>"
 
+    private fun isEnglish(r: Result) = EnglishText.isEnglish(r.synced ?: r.plain)
+
     class Hit(val title: String, val artist: String, val durSec: Long, val result: Result)
 
     /** Free-text search, e.g. just a song name. Blocking: call from a background thread. */
-    fun search(q: String): List<Hit> {
+    fun search(q: String, englishFirst: Boolean = true): List<Hit> {
         val body = get("https://lrclib.net/api/search?q=${enc(q)}") ?: return emptyList()
         val out = ArrayList<Hit>()
         try {
@@ -44,19 +46,34 @@ object Lyrics {
                 if (out.size >= 15) break
             }
         } catch (e: Exception) { }
-        // synced lyrics first
-        return out.sortedByDescending { it.result.synced != null }
+        // English versions first (when asked), then synced ones
+        return out.sortedWith(
+            compareByDescending<Hit> { englishFirst && isEnglish(it.result) }.thenByDescending { it.result.synced != null }
+        )
     }
 
-    /** Blocking. Call from a background thread. Returns null when nothing was found. */
-    fun fetch(title: String, artist: String, album: String, durSec: Long): Result? {
+    /**
+     * Blocking. Call from a background thread. Returns null when nothing was found.
+     * With [englishFirst] an English version is preferred; if none exists, the best version in any language is returned.
+     */
+    fun fetch(title: String, artist: String, album: String, durSec: Long, englishFirst: Boolean = true): Result? {
         val a = if (known(artist)) artist else ""
         val al = if (known(album)) album else ""
+        var other: Result? = null          // best non-English version, used only when no English one exists
+
+        /** Returns the result if it can be used right now; otherwise remembers it as the fallback. */
+        fun take(r: Result): Result? {
+            if (!englishFirst || isEnglish(r)) return r
+            val o = other
+            if (o == null || (o.synced == null && r.synced != null)) other = r
+            return null
+        }
+
         for (t in listOf(title, cleanTitle(title)).distinct().filter { it.isNotBlank() }) {
             if (a.isNotEmpty()) {
                 val u = "https://lrclib.net/api/get?track_name=${enc(t)}&artist_name=${enc(a)}" +
                     (if (al.isNotEmpty()) "&album_name=${enc(al)}" else "") + (if (durSec > 0) "&duration=$durSec" else "")
-                get(u)?.let { body -> try { fromObj(JSONObject(body))?.let { return it } } catch (e: Exception) { } }
+                get(u)?.let { body -> try { fromObj(JSONObject(body))?.let { r -> take(r)?.let { return it } } } catch (e: Exception) { } }
             }
             val q = "https://lrclib.net/api/search?track_name=${enc(t)}" + (if (a.isNotEmpty()) "&artist_name=${enc(a)}" else "")
             val body = get(q) ?: continue
@@ -68,12 +85,13 @@ object Lyrics {
                     val d = o.optDouble("duration", 0.0)
                     if (durSec > 0 && d > 0 && Math.abs(d - durSec) > 8) continue   // a different recording
                     val r = fromObj(o) ?: continue
-                    if (r.synced != null) return r
-                    if (plainHit == null) plainHit = r
+                    val ok = take(r) ?: continue
+                    if (ok.synced != null) return ok
+                    if (plainHit == null) plainHit = ok
                 }
                 if (plainHit != null) return plainHit
             } catch (e: Exception) { }
         }
-        return null
+        return other
     }
 }

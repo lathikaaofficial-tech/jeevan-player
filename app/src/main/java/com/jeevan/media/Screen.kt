@@ -421,7 +421,7 @@ abstract class SectionActivity : BaseActivity() {
         val inTrashTab = sig0.startsWith("trash")
         val items = if (inTrashTab) raw else sorted(raw)
         val sig = if (inTrashTab) sig0 else "$sig0|s$sortIdx"
-        shown = items; selectable = true
+        shown = items; selectable = true; poolFn = null
         val ad = list.adapter as? MediaRowAdapter
         if (ad != null && sig == lastSig) { ad.items = items; ad.notifyDataSetChanged() }
         else { list.adapter = MediaRowAdapter(this, items, kind, sel, ld, more, ::tapItem, ::longItem); lastSig = sig }
@@ -441,7 +441,7 @@ abstract class SectionActivity : BaseActivity() {
         val inTrashTab = sig0.startsWith("trash")
         val items = if (inTrashTab) raw else sorted(raw)
         val sig = if (inTrashTab) sig0 else "$sig0|s$sortIdx"
-        shown = items; selectable = true
+        shown = items; selectable = true; poolFn = null
         val ad = (list.adapter as? PhotoSectionAdapter)?.takeIf { it.cols == Theme.cols(this) }
         if (ad != null && sig == lastSig) { ad.items = items; ad.notifyDataSetChanged() }
         else { list.adapter = PhotoSectionAdapter(this, items, Theme.cols(this), sel, ld, { store.favs() }, ::tapItem, ::longItem); lastSig = sig }
@@ -451,17 +451,37 @@ abstract class SectionActivity : BaseActivity() {
         onSelectionChanged()
     }
 
+    /** Gives the songs behind a row when rows can be ticked (albums, artists, folders). Null on other lists. */
+    private var poolFn: (() -> List<Media>)? = null
+
+    private fun toggleGroup(songs: List<Media>) {
+        if (songs.isEmpty()) return
+        val ids = songs.map { it.id }
+        sel.setMany(ids, !ids.all { sel.has(it) })
+    }
+
+    /**
+     * [group] makes the rows tickable: long-press a row to start choosing, tap more rows, and every song behind
+     * the chosen albums / artists / folders is selected, so the usual actions work on them.
+     */
     protected fun showRows(
-        rows: List<Row>, sig: String, onClick: (Int) -> Unit, onMore: ((Int) -> Unit)? = null
+        rows: List<Row>, sig: String, onClick: (Int) -> Unit, onMore: ((Int) -> Unit)? = null,
+        group: ((Int) -> List<Media>)? = null
     ) {
-        shown = emptyList(); selectable = false
-        if (sel.on) sel.clear()
+        shown = emptyList(); selectable = group != null
+        if (sel.on && group == null) sel.clear()
+        poolFn = if (group == null) null else ({ rows.indices.flatMap { group(it) }.distinctBy { it.id } })
+        val click: (Int) -> Unit = if (group == null) onClick else { i -> if (sel.on) toggleGroup(group(i)) else onClick(i) }
         val ad = list.adapter as? RowAdapter
-        if (ad != null && sig == lastSig) { ad.rows = rows; ad.onClick = onClick; ad.onMore = onMore; ad.notifyDataSetChanged() }
-        else { list.adapter = RowAdapter(this, rows, ld, onMore, onClick); lastSig = sig }
+        val target: RowAdapter
+        if (ad != null && sig == lastSig) { ad.rows = rows; ad.onClick = click; ad.onMore = onMore; target = ad; ad.notifyDataSetChanged() }
+        else { target = RowAdapter(this, rows, ld, onMore, click); list.adapter = target; lastSig = sig }
+        target.onLongPick = if (group == null) null else { i -> toggleGroup(group(i)) }
+        target.isChecked = if (group == null) null else { i -> val g = group(i); g.isNotEmpty() && g.all { sel.has(it.id) } }
         list.onItemClickListener = null; list.onItemLongClickListener = null
         list.visibility = View.VISIBLE; grid.visibility = View.GONE
         showEmpty(rows.isEmpty())
+        if (group != null) onSelectionChanged()
     }
 
     private fun tapItem(m: Media, i: Int) {
@@ -480,10 +500,13 @@ abstract class SectionActivity : BaseActivity() {
         if (!::selRow.isInitialized) return
         val on = sel.on
         if (on) {
-            selCount.text = if (sel.ids.isEmpty()) "Select items" else "${sel.ids.size} selected"
+            selCount.text = if (sel.ids.isEmpty()) "Select items" else if (poolFn != null) "${sel.ids.size} songs selected" else "${sel.ids.size} selected"
             selIcons.removeAllViews()
             val items = selectedItems()
-            val selectAll = Act(R.drawable.ic_select_all, "Select all") { if (sel.ids.size >= shown.size) sel.clear() else sel.all(shown) }
+            val selectAll = Act(R.drawable.ic_select_all, "Select all") {
+                val pool = poolFn?.invoke() ?: shown
+                if (sel.ids.size >= pool.size) sel.clear() else sel.all(pool)
+            }
             val rest = if (items.isNotEmpty()) (if (inTrash()) trashActions(items) else selectionActions(items)) else emptyList()
             // Select all and the danger action (Delete) always stay on screen; the other actions go behind "More" when there are many
             val del = rest.lastOrNull { it.danger }

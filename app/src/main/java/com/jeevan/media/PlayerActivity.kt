@@ -128,6 +128,8 @@ class PlayerActivity : BaseActivity() {
         if (Shared.list.isEmpty()) { finish(); return }
 
         player = ExoPlayer.Builder(this).setAudioAttributes(AudioAttributes.DEFAULT, true).setHandleAudioBecomingNoisy(true).build()
+        // subtitles: switch on the English track by default when the video has one
+        player.trackSelectionParameters = player.trackSelectionParameters.buildUpon().setPreferredTextLanguage("en").build()
         player.addListener(object : androidx.media3.common.Player.Listener {
             // ExoPlayer can't read this file or its codec: hand over to the VLC engine
             override fun onPlayerError(error: androidx.media3.common.PlaybackException) {
